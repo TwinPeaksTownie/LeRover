@@ -143,7 +143,10 @@ class JoyConDriver:
             time.sleep(0.02)
             self._write_output_report(b"\x01", b"\x03", b"\x30")
             time.sleep(0.02)
-            logger.info("Enabled 60Hz standard 0x30 reporting mode.")
+            # Set Player 1 LED to stop the sync flashing pattern
+            self._write_output_report(b"\x01", b"\x30", b"\x01")
+            time.sleep(0.02)
+            logger.info("Enabled 60Hz standard 0x30 reporting mode and set Player 1 LED.")
         except Exception as e:
             logger.error("Failed to enable 60Hz report mode: %s", e)
 
