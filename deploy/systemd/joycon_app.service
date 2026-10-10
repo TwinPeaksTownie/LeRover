@@ -5,7 +5,7 @@ After=network.target backend.service
 [Service]
 Type=simple
 User=carson
-WorkingDirectory=/home/carson/refactored_rover
+WorkingDirectory=/home/carson/touch_ui
 ExecStart=/usr/bin/python3 apps/joycon_app/controller.py
 Restart=always
 RestartSec=3
