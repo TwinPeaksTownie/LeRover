@@ -1,14 +1,13 @@
 [Unit]
-Description=Overlander 4 Touchscreen Proxy
-After=network.target backend.service
+Description=Touchscreen UI
+After=network.target
 
 [Service]
 Type=simple
-User=carson
-WorkingDirectory=/home/carson/rover_refactored
-ExecStart=/usr/bin/python3 touchscreen/server.py
+User=pi
+WorkingDirectory=/home/pi/rover/pi4b/touchscreen
+ExecStart=/usr/bin/python3 server.py
 Restart=always
-RestartSec=3
 
 [Install]
 WantedBy=multi-user.target

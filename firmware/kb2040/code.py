@@ -214,8 +214,8 @@ while True:
         if usb_cdc.console:
             try:
                 usb_cdc.console.write(stat_line.encode('utf-8'))
-            except Exception:
-                pass
+            except Exception as e:
+                print("CDC Write Error:", e)
         if uart:
             try:
                 uart.write(stat_line.encode('utf-8'))

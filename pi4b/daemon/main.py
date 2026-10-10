@@ -1,0 +1,63 @@
+import logging
+import os
+import subprocess
+import uvicorn
+from fastapi import FastAPI
+from contextlib import asynccontextmanager
+
+from .drivetrain_backend import DrivetrainBackend
+from .servo_backend import ServoBackend
+from .app_manager import AppManager
+from .routers import motors, apps, system, media
+
+app = FastAPI(title="Hardware Daemon API")
+
+@app.on_event("startup")
+async def startup_event():
+    print("STARTING UP HARDWARE")
+    from pathlib import Path
+    config_path = str(Path(__file__).resolve().parents[1] / "config")
+    app.state.drivetrain = DrivetrainBackend(config_dir=config_path)
+    app.state.servos = ServoBackend(config_dir=config_path)
+    app.state.app_manager = AppManager()
+    
+    app.state.drivetrain.start()
+    app.state.servos.start()
+    try:
+        blarg_path = media.get_audio_file("smw_blargg")
+        if blarg_path:
+            logging.info(f"Playing startup sound: {blarg_path}")
+            
+            env = dict(os.environ)
+            env["XDG_RUNTIME_DIR"] = "/run/user/1000"
+            env["PULSE_SERVER"] = "unix:/run/user/1000/pulse/native"
+            
+            subprocess.Popen(["paplay", "--latency-msec=20", blarg_path], env=env)
+        else:
+            logging.warning("Startup sound 'smw_blargg' not found in audio config.")
+    except Exception as e:
+        logging.error(f"Failed to play startup sound: {e}")
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    print("SHUTTING DOWN HARDWARE")
+    if hasattr(app.state, "drivetrain"):
+        app.state.drivetrain.stop()
+    if hasattr(app.state, "servos"):
+        app.state.servos.stop()
+
+# Mount REST endpoints for the Two-Process Boundary
+app.include_router(motors.router, prefix="/api")
+app.include_router(apps.router, prefix="/api")
+app.include_router(system.router, prefix="/api")
+app.include_router(media.router, prefix="/api")
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8085)
+    args = parser.parse_args()
+    
+    print(f"Starting Hardware Daemon on port {args.port}...")
+    uvicorn.run("daemon.main:app", host="0.0.0.0", port=args.port, reload=False)
