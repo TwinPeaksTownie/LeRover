@@ -64,7 +64,7 @@ async def get_telemetry(request: Request):
 
     return {
         "backend_online": True,
-        "vosk_ready": True,
+        "vosk_ready": getattr(request.app.state, "vosk_ready", False),
         "power": power,
         "hardware_telemetry": hardware_telemetry,
         "active_app": request.app.state.app_manager.active_app

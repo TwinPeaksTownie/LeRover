@@ -10,10 +10,31 @@ from .servo_backend import ServoBackend
 from .app_manager import AppManager
 from .routers import motors, apps, system, media
 
+import asyncio
+import urllib.request
+import json
+
+async def vosk_health_checker(app):
+    app.state.vosk_ready = False
+    while True:
+        try:
+            req = urllib.request.Request("http://127.0.0.1:8059/health", method="GET")
+            with urllib.request.urlopen(req, timeout=0.5) as response:
+                if response.status == 200:
+                    data = json.loads(response.read().decode())
+                    app.state.vosk_ready = (data.get("status") == "ready")
+                else:
+                    app.state.vosk_ready = False
+        except Exception:
+            app.state.vosk_ready = False
+        await asyncio.sleep(2.0)
+
 app = FastAPI(title="Hardware Daemon API")
+app.state.vosk_ready = False
 
 @app.on_event("startup")
 async def startup_event():
+    asyncio.create_task(vosk_health_checker(app))
     print("STARTING UP HARDWARE")
     from pathlib import Path
     config_path = str(Path(__file__).resolve().parents[1] / "config")
