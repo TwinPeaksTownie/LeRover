@@ -16,7 +16,10 @@ class PlaySoundRequest(BaseModel):
     action: str = ""
 
 def get_audio_file(event_name: str) -> str:
-    config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), "config", "audio_files.json")
+    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    config_path = os.path.join(base_dir, "config", "audio_files.json")
+    if not os.path.exists(config_path):
+        config_path = os.path.join(os.path.dirname(base_dir), "config", "audio_files.json")
     if not os.path.exists(config_path):
         return ""
     try:

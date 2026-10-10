@@ -31,8 +31,11 @@ async def startup_event():
             env = dict(os.environ)
             env["XDG_RUNTIME_DIR"] = "/run/user/1000"
             env["PULSE_SERVER"] = "unix:/run/user/1000/pulse/native"
-            
-            subprocess.Popen(["paplay", "--latency-msec=20", blarg_path], env=env)
+            # Use a shell retry loop to wait for PulseAudio to become available during boot
+            subprocess.Popen([
+                "bash", "-c",
+                f"for i in {{1..15}}; do paplay --latency-msec=20 '{blarg_path}' && break || sleep 1; done"
+            ], env=env)
         else:
             logging.warning("Startup sound 'smw_blargg' not found in audio config.")
     except Exception as e:

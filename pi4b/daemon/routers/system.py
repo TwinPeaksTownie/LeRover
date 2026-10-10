@@ -9,22 +9,23 @@ import logging
 async def start_vosk():
     try:
         subprocess.run(["sudo", "-n", "systemctl", "start", "vosk-server.service"], check=False)
-        return {"status": "ok", "launched": True, "vosk_ready": True}
+        return {"status": "ok", "launched": True, "vosk_ready": False}
     except Exception as e:
         logging.error(f"Failed to launch Vosk: {e}")
         return {"status": "failed"}
 
+import urllib.request
+import json
+
 @router.get("/vosk/status")
 async def vosk_status():
     try:
-        res = subprocess.run(
-            ["systemctl", "is-active", "vosk-server.service"],
-            capture_output=True,
-            text=True,
-            check=False
-        )
-        is_ready = res.stdout.strip() == "active"
-        return {"vosk_ready": is_ready}
+        req = urllib.request.Request("http://127.0.0.1:8059/health", method="GET")
+        with urllib.request.urlopen(req, timeout=1.0) as response:
+            if response.status == 200:
+                data = json.loads(response.read().decode())
+                return {"vosk_ready": data.get("status") == "ready"}
     except Exception as e:
         logging.error(f"Failed to check Vosk status: {e}")
-        return {"vosk_ready": False}
+    return {"vosk_ready": False}
+
