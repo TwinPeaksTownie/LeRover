@@ -1,0 +1,14 @@
+[Unit]
+Description=Overlander 4 Hardware Daemon
+After=network.target
+
+[Service]
+Type=simple
+User=carson
+WorkingDirectory=/home/carson/rover_refactored
+ExecStart=/usr/bin/python3 -m daemon.main --port 8085
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

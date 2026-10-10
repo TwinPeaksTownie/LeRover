@@ -1,0 +1,39 @@
+{
+  "pwm": {
+    "neutral_pulse_us": 1500,
+    "min_pulse_us": 1000,
+    "max_pulse_us": 2000,
+    "max_pulse_offset": 175,
+    "max_speed_pct": 35
+  },
+  "control": {
+    "command_timeout_sec": 0.30,
+    "accel_time_sec": 2.0,
+    "decel_time_sec": 0.5,
+    "steering_trim": 0.05,
+    "speed_step_pct": 5,
+    "min_speed_pct": 0,
+    "max_speed_pct_limit": 100,
+    "loop_rate_hz": 15
+  },
+  "hardware_interface": {
+    "assert_dtr": true,
+    "assert_rts": true,
+    "serial_timeout_sec": 0.01,
+    "write_timeout_sec": 0.25,
+    "max_consecutive_write_failures": 5
+  },
+  "distance_sensor": {
+    "model": "goBILDA_3111_0001_0001",
+    "analog_pin": "A3",
+    "adc_resolution_bits": 16,
+    "max_volts": 3.3,
+    "max_distance_mm": 1000.0,
+    "update_rate_hz": 10
+  },
+  "safety": {
+    "runaway_detection_enabled": true,
+    "runaway_timeout_sec": 3.0,
+    "neutral_deadband_us": 15
+  }
+}

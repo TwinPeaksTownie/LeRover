@@ -1,0 +1,129 @@
+{
+  "events": {
+    "device_connect": {
+      "file": "smw_coin.wav",
+      "description": "BLE device or hardware peripheral connected"
+    },
+    "connect": {
+      "file": "smw_coin.wav",
+      "description": "Legacy alias for device_connect"
+    },
+    "app_start": {
+      "file": "smw_riding_yoshi.wav",
+      "description": "Application successfully started up"
+    },
+    "ornith_app_start": {
+      "file": "smw_switch_activated.wav",
+      "description": "Ornith Voice App successfully started"
+    },
+    "ornith_listen_start": {
+      "file": "smw_whistle.wav",
+      "description": "Ornith Voice App begins listening turn"
+    },
+    "ornith_commit_speech": {
+      "file": "smw_midway_gate.wav",
+      "description": "Commit speech turn to LLM"
+    },
+    "ornith_abort_recording": {
+      "file": "smw_switch_timer_ending.wav",
+      "description": "Abort and discard audio capture"
+    },
+    "rover_arm_drivetrain": {
+      "file": "mario_kart_start.wav",
+      "description": "Arm rover drivetrain with 4.25s audio countdown lockout"
+    },
+    "mario_kart_start": {
+      "file": "mario_kart_start.wav",
+      "description": "Legacy alias for rover_arm_drivetrain"
+    },
+    "rover_disarm": {
+      "file": "smw_yoshi_runs_away.wav",
+      "description": "Disarm rover wheels"
+    },
+    "mode_switch_rover": {
+      "file": "smw_pipe.wav",
+      "description": "Switched Pokeball control mode to ROVER"
+    },
+    "mode_switch_aux": {
+      "file": "smw_save_menu.wav",
+      "description": "Switched Pokeball control mode to AUX"
+    },
+    "app_exit_idle": {
+      "file": "smw_goal_iris-out.wav",
+      "description": "Application stopped and daemon in IDLE state"
+    },
+    "disconnect": {
+      "file": "smw_pause.wav",
+      "description": "Peripheral disconnected"
+    },
+    "correct": {
+      "file": "smw_save_menu.wav",
+      "description": "Operation or track action completed successfully"
+    },
+    "incorrect": {
+      "file": "smw_incorrect.wav",
+      "description": "Action failed or invalid input"
+    },
+    "error": {
+      "file": "smw_incorrect.wav",
+      "description": "Legacy alias for incorrect"
+    },
+    "invalid": {
+      "file": "smw_incorrect.wav",
+      "description": "Legacy alias for incorrect"
+    },
+    "fallback": {
+      "file": "smw_incorrect.wav",
+      "description": "Legacy alias for incorrect"
+    },
+    "smw_blargg": {
+      "file": "smw_blargg.wav",
+      "description": "Daemon startup blarg announcement"
+    },
+    "smw_pipe": {
+      "file": "smw_pipe.wav",
+      "description": "Pipe sound effect"
+    },
+    "trex_roar": {
+      "file": "trex_roar_isolated.wav",
+      "description": "T-Rex roar"
+    },
+    "trex_roar_isolated": {
+      "file": "trex_roar_isolated.wav",
+      "description": "T-Rex roar isolated"
+    },
+    "stop_audio": {
+      "file": "smw_pause.wav",
+      "description": "Stop audio signal"
+    },
+    "smw_save_menu": {
+      "file": "smw_save_menu.wav",
+      "description": "Menu save or timeline marker operation"
+    },
+    "smw_stomp_bones": {
+      "file": "smw_stomp_bones.wav",
+      "description": "Dry Bones chime for 1-clack torque release"
+    },
+    "smw_vine": {
+      "file": "smw_vine.wav",
+      "description": "Vine growth chime for 3-clack pose resume and sequence demo"
+    },
+    "smw_shell_ricochet": {
+      "file": "smw_shell_ricochet.wav",
+      "description": "Shell ricochet for sequence angry stance"
+    },
+    "play_dead": {
+      "file": "smw_lost_a_life.wav",
+      "description": "Play dead posture sound effect"
+    },
+    "emergency_stop": {
+      "file": "stop.wav",
+      "description": "Emergency stop or runaway failsafe triggered"
+    },
+    "rover_stop": {
+      "file": "stop.wav",
+      "description": "Rover drivetrain stop chime"
+    }
+  }
+}
+
