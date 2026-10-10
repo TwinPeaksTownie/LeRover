@@ -16,15 +16,20 @@ import json
 
 async def vosk_health_checker(app):
     app.state.vosk_ready = False
+    
+    def fetch_health():
+        req = urllib.request.Request("http://127.0.0.1:8059/health", method="GET")
+        with urllib.request.urlopen(req, timeout=0.5) as response:
+            return response.status, response.read().decode()
+
     while True:
         try:
-            req = urllib.request.Request("http://127.0.0.1:8059/health", method="GET")
-            with urllib.request.urlopen(req, timeout=0.5) as response:
-                if response.status == 200:
-                    data = json.loads(response.read().decode())
-                    app.state.vosk_ready = (data.get("status") == "ready")
-                else:
-                    app.state.vosk_ready = False
+            status, body = await asyncio.to_thread(fetch_health)
+            if status == 200:
+                data = json.loads(body)
+                app.state.vosk_ready = (data.get("status") == "ready")
+            else:
+                app.state.vosk_ready = False
         except Exception:
             app.state.vosk_ready = False
         await asyncio.sleep(2.0)

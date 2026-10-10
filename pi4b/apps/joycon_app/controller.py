@@ -29,7 +29,20 @@ def release_lock(client: httpx.Client):
     except Exception as e:
         logger.warning(f"Failed to release lock: {e}")
 
+import threading
+import subprocess
+import sys
+import os
+
+def run_pair_agent():
+    try:
+        script_path = os.path.join(os.path.dirname(__file__), "pair_bluez.py")
+        subprocess.run([sys.executable, script_path], check=False)
+    except Exception as e:
+        logger.error(f"Pairing agent failed: {e}")
+
 def main():
+    threading.Thread(target=run_pair_agent, daemon=True).start()
     driver = JoyConDriver()
     
     print("Searching for Joy-Con...")
@@ -137,10 +150,7 @@ def main():
                         send_drive_command(client, 0.0, 0.0)
                     release_lock(client)
                     was_active = False
-        x_offset = 0.0
-        y_offset = 0.0
-        was_minus_pressed = False
-
+            
             time.sleep(1/60.0)
 
 if __name__ == "__main__":
