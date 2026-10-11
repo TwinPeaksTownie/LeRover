@@ -13,6 +13,10 @@ class ServoCommand(BaseModel):
     servo_id: int
     target: float
 
+class SpeedCommand(BaseModel):
+    app_name: str
+    delta: int
+
 @router.post("/drive")
 async def set_drive(cmd: DriveCommand, request: Request):
     app_manager = request.app.state.app_manager
@@ -23,6 +27,12 @@ async def set_drive(cmd: DriveCommand, request: Request):
         
     drivetrain.set_drive(cmd.x, cmd.y)
     return {"status": "ok"}
+
+@router.post("/speed")
+async def set_speed(cmd: SpeedCommand, request: Request):
+    drivetrain = request.app.state.drivetrain
+    new_speed = drivetrain.change_speed_limit(cmd.delta)
+    return {"status": "ok", "new_speed": new_speed}
 
 @router.post("/servo")
 async def set_servo(cmd: ServoCommand, request: Request):

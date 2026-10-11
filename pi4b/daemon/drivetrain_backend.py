@@ -114,6 +114,11 @@ class DrivetrainBackend:
             self.telemetry["runaway_triggered"] = False
         logger.info("Drivetrain runaway failsafe latch reset.")
 
+    def change_speed_limit(self, delta: int) -> int:
+        with self._lock:
+            self.max_speed_pct = max(10, min(100, self.max_speed_pct + delta))
+            return self.max_speed_pct
+
     def set_drive(self, x: float, y: float) -> None:
         """Sets normalized drive targets (-1.0 to 1.0)."""
         x_clamped = max(-1.0, min(1.0, float(x)))
@@ -129,6 +134,7 @@ class DrivetrainBackend:
             data = dict(self.telemetry)
             data["target_x"] = self._target_x
             data["target_y"] = self._target_y
+            data["max_speed_pct"] = self.max_speed_pct
             return data
 
     def _uart_loop(self) -> None:

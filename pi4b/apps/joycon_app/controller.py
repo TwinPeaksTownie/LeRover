@@ -141,9 +141,12 @@ def main():
             is_active = abs(x_turn) > 0.0 or y_throttle != 0.0
             
             if is_active:
-                if request_lock(client):
+                if not was_active:
+                    if request_lock(client):
+                        was_active = True
+                
+                if was_active:
                     send_drive_command(client, x_turn, y_throttle)
-                was_active = True
             else:
                 if was_active:
                     if request_lock(client):
