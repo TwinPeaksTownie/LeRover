@@ -4,30 +4,52 @@ import logging
 
 from joycon_driver import JoyConDriver
 
+from concurrent.futures import ThreadPoolExecutor
+
 logger = logging.getLogger("joycon.app")
 
 DAEMON_URL = "http://127.0.0.1:8085/api"
 APP_NAME = "joycon_app"
 
+io_pool = ThreadPoolExecutor(max_workers=4)
+
 def request_lock(client: httpx.Client) -> bool:
     try:
-        r = client.post(f"{DAEMON_URL}/apps/lock", json={"app_name": APP_NAME, "priority": 10})
-        return r.json()["granted"]
+        r = client.post(f"{DAEMON_URL}/apps/lock", json={"app_name": APP_NAME, "priority": 10}, timeout=0.5)
+        return r.json().get("granted", False)
     except Exception as e:
         logger.warning(f"Failed to request lock: {e}")
         return False
 
-def send_drive_command(client: httpx.Client, x: float, y: float):
+def _async_send_drive(x: float, y: float):
     try:
-        client.post(f"{DAEMON_URL}/motor/drive", json={"app_name": APP_NAME, "x": x, "y": y})
+        with httpx.Client() as client:
+            client.post(f"{DAEMON_URL}/motor/drive", json={"app_name": APP_NAME, "x": x, "y": y}, timeout=0.2)
     except Exception as e:
         logger.warning(f"Failed to send drive target: {e}")
 
-def release_lock(client: httpx.Client):
+def send_drive_command(x: float, y: float):
+    io_pool.submit(_async_send_drive, x, y)
+
+def _async_send_speed(delta: int):
     try:
-        client.post(f"{DAEMON_URL}/apps/release", json={"app_name": APP_NAME})
+        with httpx.Client() as client:
+            client.post(f"{DAEMON_URL}/motor/speed", json={"app_name": APP_NAME, "delta": delta}, timeout=0.5)
+    except Exception as e:
+        logger.warning(f"Failed to change speed: {e}")
+
+def send_speed_command(delta: int):
+    io_pool.submit(_async_send_speed, delta)
+
+def _async_release_lock():
+    try:
+        with httpx.Client() as client:
+            client.post(f"{DAEMON_URL}/apps/release", json={"app_name": APP_NAME}, timeout=0.5)
     except Exception as e:
         logger.warning(f"Failed to release lock: {e}")
+
+def release_lock():
+    io_pool.submit(_async_release_lock)
 
 import threading
 import subprocess
@@ -91,11 +113,8 @@ def main():
                 time_since_last_cmd = now - last_speed_cmd_time
                 time_since_release = now - sr_release_time
                 if time_since_last_cmd >= 1.0 and time_since_release >= 0.25:
-                    try:
-                        client.post(f"{DAEMON_URL}/motor/speed", json={"app_name": APP_NAME, "delta": 5})
-                        last_speed_cmd_time = now
-                    except Exception as e:
-                        logger.warning(f"Speed increase failed: {e}")
+                    send_speed_command(5)
+                    last_speed_cmd_time = now
             elif not sr_pressed and was_sr_pressed:
                 sr_release_time = now
             was_sr_pressed = sr_pressed
@@ -105,11 +124,8 @@ def main():
                 time_since_last_cmd = now - last_speed_cmd_time
                 time_since_release = now - sl_release_time
                 if time_since_last_cmd >= 1.0 and time_since_release >= 0.25:
-                    try:
-                        client.post(f"{DAEMON_URL}/motor/speed", json={"app_name": APP_NAME, "delta": -5})
-                        last_speed_cmd_time = now
-                    except Exception as e:
-                        logger.warning(f"Speed decrease failed: {e}")
+                    send_speed_command(-5)
+                    last_speed_cmd_time = now
             elif not sl_pressed and was_sl_pressed:
                 sl_release_time = now
             was_sl_pressed = sl_pressed
@@ -146,12 +162,12 @@ def main():
                         was_active = True
                 
                 if was_active:
-                    send_drive_command(client, x_turn, y_throttle)
+                    send_drive_command(x_turn, y_throttle)
             else:
                 if was_active:
                     if request_lock(client):
-                        send_drive_command(client, 0.0, 0.0)
-                    release_lock(client)
+                        send_drive_command(0.0, 0.0)
+                    release_lock()
                     was_active = False
             
             time.sleep(1/60.0)
