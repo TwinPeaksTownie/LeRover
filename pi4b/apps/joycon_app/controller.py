@@ -74,17 +74,28 @@ def main():
     print(f"Connected to {driver.controller_type}. Starting 60Hz loop...")
     
     with httpx.Client() as client:
-        was_active = False
-        x_offset = 0.0
-        y_offset = 0.0
-        was_minus_pressed = False
+        state = {
+            "was_active": False,
+            "last_lock_time": 0.0,
+            "x_offset": 0.0,
+            "y_offset": 0.0,
+            "was_minus_pressed": False,
+            "last_speed_cmd_time": 0.0,
+            "sr_release_time": 0.0,
+            "sl_release_time": 0.0,
+            "was_sr_pressed": False,
+            "was_sl_pressed": False
+        }
         
-        # --- Speed Debounce State Variables ---
-        last_speed_cmd_time = 0.0
-        sr_release_time = 0.0
-        sl_release_time = 0.0
-        was_sr_pressed = False
-        was_sl_pressed = False
+        def _async_request_lock_and_set(req_time):
+            try:
+                with httpx.Client() as c:
+                    r = c.post(f"{DAEMON_URL}/apps/lock", json={"app_name": APP_NAME, "priority": 10}, timeout=0.5)
+                    if r.json().get("granted", False):
+                        state["was_active"] = True
+                        state["last_lock_time"] = req_time
+            except Exception as e:
+                logger.warning(f"Async lock request failed: {e}")
         
         # Loop at 60Hz
         while True:
@@ -105,43 +116,40 @@ def main():
             sr_pressed = report["buttons"]["r_sr"] or report["buttons"]["sr"]
             sl_pressed = report["buttons"]["r_sl"] or report["buttons"]["sl"]
             
-            # [AUTHORIZATION: USER EXPLICITLY DIRECTED]
-            # These values (1.0s cooldown, 0.25s physical release gap) MUST remain hardcoded as immutables.
-            # DO NOT move these to config.json. They are critical physical safety boundaries.
             # --- SR Speed Increase (Bulletproof Debounce) ---
-            if sr_pressed and not was_sr_pressed:
-                time_since_last_cmd = now - last_speed_cmd_time
-                time_since_release = now - sr_release_time
+            if sr_pressed and not state["was_sr_pressed"]:
+                time_since_last_cmd = now - state["last_speed_cmd_time"]
+                time_since_release = now - state["sr_release_time"]
                 if time_since_last_cmd >= 1.0 and time_since_release >= 0.25:
                     send_speed_command(5)
-                    last_speed_cmd_time = now
-            elif not sr_pressed and was_sr_pressed:
-                sr_release_time = now
-            was_sr_pressed = sr_pressed
+                    state["last_speed_cmd_time"] = now
+            elif not sr_pressed and state["was_sr_pressed"]:
+                state["sr_release_time"] = now
+            state["was_sr_pressed"] = sr_pressed
             
             # --- SL Speed Decrease (Bulletproof Debounce) ---
-            if sl_pressed and not was_sl_pressed:
-                time_since_last_cmd = now - last_speed_cmd_time
-                time_since_release = now - sl_release_time
+            if sl_pressed and not state["was_sl_pressed"]:
+                time_since_last_cmd = now - state["last_speed_cmd_time"]
+                time_since_release = now - state["sl_release_time"]
                 if time_since_last_cmd >= 1.0 and time_since_release >= 0.25:
                     send_speed_command(-5)
-                    last_speed_cmd_time = now
-            elif not sl_pressed and was_sl_pressed:
-                sl_release_time = now
-            was_sl_pressed = sl_pressed
+                    state["last_speed_cmd_time"] = now
+            elif not sl_pressed and state["was_sl_pressed"]:
+                state["sl_release_time"] = now
+            state["was_sl_pressed"] = sl_pressed
 
             # --- Drive Control (X-Axis Turn, R/ZR Throttle) ---
             # Y-axis is intentionally ignored to prevent downward drift runaway.
             
             # --- Dynamic Calibration ---
             minus_pressed = report["buttons"]["minus"]
-            if minus_pressed and not was_minus_pressed:
-                x_offset = report["stick"]["norm_x"]
-                y_offset = report["stick"]["norm_y"]
-                logger.info(f"Dynamic calibration updated offsets to X: {x_offset}, Y: {y_offset}")
-            was_minus_pressed = minus_pressed
+            if minus_pressed and not state["was_minus_pressed"]:
+                state["x_offset"] = report["stick"]["norm_x"]
+                state["y_offset"] = report["stick"]["norm_y"]
+                logger.info(f"Dynamic calibration updated offsets to X: {state['x_offset']}, Y: {state['y_offset']}")
+            state["was_minus_pressed"] = minus_pressed
             
-            x_turn = report["stick"]["norm_x"] - x_offset
+            x_turn = report["stick"]["norm_x"] - state["x_offset"]
             
             
             btn_r = report["buttons"]["r"]
@@ -157,18 +165,17 @@ def main():
             is_active = abs(x_turn) > 0.0 or y_throttle != 0.0
             
             if is_active:
-                if not was_active:
-                    if request_lock(client):
-                        was_active = True
+                if not state["was_active"] or (now - state["last_lock_time"]) >= 1.0:
+                    state["last_lock_time"] = now # optimistic prevent spam
+                    io_pool.submit(_async_request_lock_and_set, now)
                 
-                if was_active:
+                if state["was_active"]:
                     send_drive_command(x_turn, y_throttle)
             else:
-                if was_active:
-                    if request_lock(client):
-                        send_drive_command(0.0, 0.0)
+                if state["was_active"]:
+                    send_drive_command(0.0, 0.0)
                     release_lock()
-                    was_active = False
+                    state["was_active"] = False
             
             time.sleep(1/60.0)
 
