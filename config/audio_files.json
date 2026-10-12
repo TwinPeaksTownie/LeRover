@@ -42,11 +42,11 @@
     },
     "mode_switch_rover": {
       "file": "smw_pipe.wav",
-      "description": "Switched Pokeball control mode to ROVER"
+      "description": "Switched Joy-Con control mode to ROVER"
     },
     "mode_switch_aux": {
       "file": "smw_save_menu.wav",
-      "description": "Switched Pokeball control mode to AUX"
+      "description": "Switched Joy-Con control mode to AUX"
     },
     "app_exit_idle": {
       "file": "smw_goal_iris-out.wav",

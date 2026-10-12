@@ -109,11 +109,16 @@ class RobotBackend:
         self._torque_asserted: bool = False
         self._last_servo_cmd_time: float = 0.0
         self._motion_duration: float = 0.25
+        # Gantry State (Persistent Dead-Reckoning for Mode 3 Motor 8)
+        self.gantry_state_path = os.path.join(self.config_dir, "gantry_state.json")
+        self._gantry_pos: int = self._load_gantry_state()
+
         self.servos: Dict[int, Dict[str, Any]] = {
             i: {
                 "id": i,
                 "normalized": None,
-                "raw": None,
+                "raw": self._gantry_pos if i == 8 else None,
+                "pos": self._gantry_pos if i == 8 else None,
                 "torque": False,
                 "voltage": None,
                 "connected": False
@@ -125,6 +130,50 @@ class RobotBackend:
         self._stop_event = threading.Event()
         self._drivetrain_thread: Optional[threading.Thread] = None
         self._servo_thread: Optional[threading.Thread] = None
+
+    def _load_gantry_state(self) -> int:
+        rmin = self.follower_config["gantry_8"]["range_min"]
+        rmax = self.follower_config["gantry_8"]["range_max"]
+        center = (rmin + rmax) // 2
+        if hasattr(self, "gantry_state_path") and os.path.exists(self.gantry_state_path):
+            try:
+                with open(self.gantry_state_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if "8" in data:
+                        pos = int(data["8"])
+                        logger.info("Loaded persistent Gantry Motor 8 state from %s: %d ticks", self.gantry_state_path, pos)
+                        return max(rmin, min(rmax, pos))
+            except Exception as e:
+                logger.error("Failed to load gantry state: %s", e)
+        return center
+
+    def _save_gantry_state(self) -> None:
+        if not hasattr(self, "gantry_state_path"):
+            return
+        tmp_path = self.gantry_state_path + ".tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump({"8": int(self._gantry_pos)}, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.gantry_state_path)
+        except Exception as e:
+            logger.error("Failed to save gantry state: %s", e)
+
+    def sync_gantry_position(self, pos: int) -> int:
+        with self._lock:
+            rmin = self.follower_config["gantry_8"]["range_min"]
+            rmax = self.follower_config["gantry_8"]["range_max"]
+            clamped = max(rmin, min(rmax, int(pos)))
+            self._gantry_pos = clamped
+            norm = round(((clamped - rmin) / float(rmax - rmin)) * 100.0, 2)
+            self.servos[8]["raw"] = clamped
+            self.servos[8]["pos"] = clamped
+            self.servos[8]["normalized"] = norm
+            self.servos[8]["connected"] = True
+            self._save_gantry_state()
+            logger.info("Synchronized Gantry dead-reckoning baseline: %d ticks (%.1f%%)", clamped, norm)
+            return clamped
 
     def _load_json(self, path: str) -> dict:
         if not os.path.exists(path):
@@ -408,11 +457,23 @@ class RobotBackend:
                                 rmax = self.follower_config[sid_name]["range_max"]
                                 norm_val = round(max(0.0, min(100.0, (raw_ticks - rmin) / float(rmax - rmin) * 100.0)), 2)
 
-                        with self._lock:
-                            self.servos[sid]["raw"] = raw_ticks
-                            self.servos[sid]["normalized"] = norm_val
-                            self.servos[sid]["voltage"] = v_val
-                            self.servos[sid]["connected"] = True
+                        if sid == 8:
+                            rmin = self.follower_config["gantry_8"]["range_min"]
+                            rmax = self.follower_config["gantry_8"]["range_max"]
+                            norm_val = round(max(0.0, min(100.0, (self._gantry_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
+                            with self._lock:
+                                self.servos[8]["raw"] = self._gantry_pos
+                                self.servos[8]["pos"] = self._gantry_pos
+                                self.servos[8]["normalized"] = norm_val
+                                self.servos[8]["voltage"] = v_val
+                                self.servos[8]["connected"] = True
+                        else:
+                            with self._lock:
+                                self.servos[sid]["raw"] = raw_ticks
+                                self.servos[sid]["pos"] = raw_ticks
+                                self.servos[sid]["normalized"] = norm_val
+                                self.servos[sid]["voltage"] = v_val
+                                self.servos[sid]["connected"] = True
                     elif res == 0 and len(data) >= 2:
                         raw_ticks = data[0] | (data[1] << 8)
                         norm_val = None
@@ -423,10 +484,21 @@ class RobotBackend:
                                 rmax = self.follower_config[sid_name]["range_max"]
                                 norm_val = round(max(0.0, min(100.0, (raw_ticks - rmin) / float(rmax - rmin) * 100.0)), 2)
 
-                        with self._lock:
-                            self.servos[sid]["raw"] = raw_ticks
-                            self.servos[sid]["normalized"] = norm_val
-                            self.servos[sid]["connected"] = True
+                        if sid == 8:
+                            rmin = self.follower_config["gantry_8"]["range_min"]
+                            rmax = self.follower_config["gantry_8"]["range_max"]
+                            norm_val = round(max(0.0, min(100.0, (self._gantry_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
+                            with self._lock:
+                                self.servos[8]["raw"] = self._gantry_pos
+                                self.servos[8]["pos"] = self._gantry_pos
+                                self.servos[8]["normalized"] = norm_val
+                                self.servos[8]["connected"] = True
+                        else:
+                            with self._lock:
+                                self.servos[sid]["raw"] = raw_ticks
+                                self.servos[sid]["pos"] = raw_ticks
+                                self.servos[sid]["normalized"] = norm_val
+                                self.servos[sid]["connected"] = True
                     else:
                         with self._lock:
                             self.servos[sid]["connected"] = False
@@ -542,20 +614,49 @@ class RobotBackend:
         rmax = self.follower_config[name]["range_max"]
         raw_target = int(rmin + (norm_target / 100.0) * (rmax - rmin))
         raw_target = max(min(rmin, rmax), min(max(rmin, rmax), raw_target))
-        speed = self.default_speed
+        motor_cfg = self.follower_config[name]
+        speed = int(motor_cfg["default_speed"])
 
         try:
             with self._lock:
                 self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1)
-                data_write = [
-                    raw_target & 0xFF, (raw_target >> 8) & 0xFF,
-                    0, 0,
-                    speed & 0xFF, (speed >> 8) & 0xFF
-                ]
-                self.packet_handler.writeTxOnly(self.port_handler, sid, 42, 6, data_write)
-                self.servos[sid]["torque"] = True
-                self.servos[sid]["normalized"] = norm_target
-                self.servos[sid]["raw"] = raw_target
+
+                if sid == 8:
+                    # Motor 8 is Feetech Mode 3 (multiturn step mode)
+                    # Commands must be signed relative step deltas!
+                    delta = raw_target - self._gantry_pos
+                    if delta == 0:
+                        return True
+                    delta = max(-32768, min(32767, int(delta)))
+                    # Feetech sign-magnitude encoding: bit 15 is sign
+                    if delta < 0:
+                        raw_val = abs(delta) | 0x8000
+                    else:
+                        raw_val = delta & 0x7FFF
+                    step_speed = speed
+                    data_write = [
+                        raw_val & 0xFF, (raw_val >> 8) & 0xFF,
+                        0, 0,
+                        step_speed & 0xFF, (step_speed >> 8) & 0xFF
+                    ]
+                    self.packet_handler.writeTxOnly(self.port_handler, sid, 42, 6, data_write)
+                    self._gantry_pos = raw_target
+                    self.servos[8]["torque"] = True
+                    self.servos[8]["normalized"] = norm_target
+                    self.servos[8]["raw"] = raw_target
+                    self.servos[8]["pos"] = raw_target
+                    self._save_gantry_state()
+                else:
+                    data_write = [
+                        raw_target & 0xFF, (raw_target >> 8) & 0xFF,
+                        0, 0,
+                        speed & 0xFF, (speed >> 8) & 0xFF
+                    ]
+                    self.packet_handler.writeTxOnly(self.port_handler, sid, 42, 6, data_write)
+                    self.servos[sid]["torque"] = True
+                    self.servos[sid]["normalized"] = norm_target
+                    self.servos[sid]["raw"] = raw_target
+                    self.servos[sid]["pos"] = raw_target
             return True
         except Exception as e:
             logger.warning("Error setting servo %d target: %s", sid, e)

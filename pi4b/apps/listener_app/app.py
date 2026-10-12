@@ -141,8 +141,8 @@ class ListenerApp:
             logger.debug("Lock release error: %s", e)
 
     def _process_joycon_report(self, state: dict) -> None:
-        btns = state.get("buttons", {})
-        btn_b = bool(btns.get("b", False) or btns.get("B", False))
+        btns = state["buttons"] if "buttons" in state else {}
+        btn_b = bool(btns["b"] if "b" in btns else (btns["B"] if "B" in btns else False))
         now = time.time()
 
         # Arm trigger only after seeing an explicit release (release guard)
@@ -164,8 +164,8 @@ class ListenerApp:
         while not self.stop_event.is_set():
             try:
                 msg = self.sub_socket.recv_json(flags=zmq.NOBLOCK)
-                if msg.get("endpoint") == "/joycon/state":
-                    self._process_joycon_report(msg.get("payload", {}))
+                if "endpoint" in msg and msg["endpoint"] == "/joycon/state":
+                    self._process_joycon_report(msg["payload"] if "payload" in msg else {})
             except zmq.Again:
                 time.sleep(0.01)
             except Exception as e:

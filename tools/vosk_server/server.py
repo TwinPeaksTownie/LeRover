@@ -11,11 +11,19 @@ Strict Fail-Fast schema compliance: Zero .get(k, default) fallbacks.
 
 from __future__ import annotations
 
+import os
+import sys
+
+# Limit Kaldi and OpenBLAS worker threads to prevent CPU starvation on quad-core Pis
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+os.environ.setdefault("MKL_NUM_THREADS", "2")
+os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "2")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "2")
+
 import json
 import asyncio
 import logging
-import os
-import sys
 import threading
 import time
 from http.server import HTTPServer, BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -255,7 +263,7 @@ async def ws_handler(websocket):
                     await websocket.send(json.dumps({"partial": False, "text": res.get("text", "")}))
                     break
     except websockets.exceptions.ConnectionClosed:
-        pass
+        logger.debug("Vosk WebSocket client disconnected normally.")
 
 
 def run_ws_server():

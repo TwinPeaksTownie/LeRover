@@ -1,16 +1,24 @@
 [Unit]
 Description=Resident Vosk Speech Recognition Standby Server
-After=network.target
+After=network.target graphical.target
 
 [Service]
 Type=simple
 User=carson
 WorkingDirectory=/home/carson/vosk_server
+ExecStartPre=/bin/sleep 5
 ExecStart=/usr/bin/python3 /home/carson/vosk_server/server.py
 Restart=always
 RestartSec=5
 TimeoutStartSec=300
+Nice=10
+CPUSchedulingPolicy=other
+IOSchedulingClass=idle
 Environment=PYTHONUNBUFFERED=1
+Environment=OMP_NUM_THREADS=2
+Environment=OPENBLAS_NUM_THREADS=2
+Environment=MKL_NUM_THREADS=2
 
 [Install]
 WantedBy=multi-user.target
+

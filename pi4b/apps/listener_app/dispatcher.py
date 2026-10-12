@@ -139,7 +139,7 @@ class ActionDispatcher:
 
     def dispatch(self, intent: Dict[str, Any], app) -> bool:
         """Dispatches intent to appropriate subsystem. Returns True if handled."""
-        intent_type = intent.get("intent", "UNKNOWN")
+        intent_type = intent["intent"] if "intent" in intent else "UNKNOWN"
 
         if intent_type == "SWITCH_APP":
             target_app = intent["app"]

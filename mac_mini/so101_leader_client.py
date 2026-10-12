@@ -108,16 +108,18 @@ def main():
                         try:
                             cmd_sock.close()
                             obs_sock.close()
-                        except Exception:
-                            pass
+                        except Exception as close_err:
+                            logging.debug("Error closing sockets during reset: %s", close_err)
                         time.sleep(1.0)
                         cmd_sock, obs_sock = create_zmq_sockets(ctx, args.host)
                         consecutive_zmq_errors = 0
 
             try:
                 obs_sock.recv_string(zmq.NOBLOCK)
-            except Exception:
-                pass
+            except zmq.Again:
+                time.sleep(0.001)
+            except Exception as recv_err:
+                logging.debug("Error draining observation socket: %s", recv_err)
 
             n += 1
             if n % 300 == 0:
@@ -125,12 +127,12 @@ def main():
 
             time.sleep(max(1 / FPS - (time.time() - loop_start), 0))
     except KeyboardInterrupt:
-        pass
+        logging.info("Interrupted by user. Shutting down leader client...")
     finally:
         try:
             leader.disconnect()
-        except Exception:
-            pass
+        except Exception as disc_err:
+            logging.debug("Error disconnecting leader: %s", disc_err)
         ctx.term()
 
 if __name__ == "__main__":

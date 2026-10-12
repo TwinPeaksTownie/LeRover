@@ -35,10 +35,17 @@ async def get_active_app(request: Request):
     return {"active_app": request.app.state.app_manager.active_app}
 
 @router.get("")
-async def list_apps():
+async def list_apps(request: Request):
+    app_manager = request.app.state.app_manager
+    discovered = app_manager.discover_apps()
     return {"apps": [
-        {"name": "joycon_app", "title": "Joy-Con Driver", "icon": "🎮"},
-        {"name": "teleop_app", "title": "Teleop Controller", "icon": "🕹️"},
-        {"name": "beat_bandit", "title": "Beat Bandit", "icon": "🎵"},
-        {"name": "listener_app", "title": "Voice Assistant", "icon": "🎙️"}
+        {
+            "name": a["name"],
+            "title": a["title"],
+            "icon": a["icon"],
+            "description": a["description"],
+            "tags": a["tags"],
+            "is_running": a["is_running"]
+        }
+        for a in discovered
     ]}

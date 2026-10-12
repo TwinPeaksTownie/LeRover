@@ -90,13 +90,13 @@
                 <!-- Bottom Row: Max Bounds & Center for LeSlide Gantry Motor 8 -->
                 <div style="grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
                     <button id="gantryMaxLeftBtn" class="btn-action btn-cyan" style="font-size: 19px; font-weight: 900; line-height: 1.25;">
-                        ⏪ MAX LEFT<br><span style="font-size: 13px; font-weight: 700;">(100 TICKS)</span>
+                        ⏪ MAX LEFT<br><span id="gantryMinSpan" style="font-size: 13px; font-weight: 700;">(MIN)</span>
                     </button>
                     <button id="gantryCenterBtn" class="btn-action btn-cyan" style="font-size: 19px; font-weight: 900; line-height: 1.25;">
-                        ⏺ CENTER<br><span style="font-size: 13px; font-weight: 700;">(2400 TICKS)</span>
+                        ⏺ CENTER<br><span id="gantryCenterSpan" style="font-size: 13px; font-weight: 700;">(CENTER)</span>
                     </button>
                     <button id="gantryMaxRightBtn" class="btn-action btn-cyan" style="font-size: 19px; font-weight: 900; line-height: 1.25;">
-                        MAX RIGHT ⏩<br><span style="font-size: 13px; font-weight: 700;">(4800 TICKS)</span>
+                        MAX RIGHT ⏩<br><span id="gantryMaxSpan" style="font-size: 13px; font-weight: 700;">(MAX)</span>
                     </button>
                 </div>
             </div>
@@ -108,48 +108,17 @@
                 <div id="teleopStatus" class="header-readout" style="font-size: 18px; color: #00ff66;">DAEMON RUNNING</div>
             </div>
 
-            <div class="giant-grid" style="grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 1fr; height: 125px;">
+            <div class="giant-grid" style="grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; height: 125px;">
                 <!-- Left: Leader -->
                 <button id="leaderBtn" class="btn-action" style="font-size: 20px; font-weight: 900; line-height: 1.25; padding: 10px;">
                     <span id="leaderBtnIcon" style="font-size: 32px;">🍎</span>
                     <span id="leaderBtnText" style="margin-top: 4px;">START LEADER</span>
                 </button>
-                <!-- Center: Teleop -->
+                <!-- Right: Teleop -->
                 <button id="followerBtn" class="btn-action" style="font-size: 20px; font-weight: 900; line-height: 1.25; padding: 10px;">
                     <span id="followerBtnIcon" style="font-size: 32px;">🦾</span>
                     <span id="followerBtnText" style="margin-top: 4px;">START TELEOP</span>
                 </button>
-                <!-- Right: Pokéball -->
-                <button id="pokeballBtn" class="btn-action" style="font-size: 20px; font-weight: 900; line-height: 1.25; padding: 10px;">
-                    <span id="pokeballBtnIcon" style="font-size: 32px;">🔴</span>
-                    <span id="pokeballBtnTitle" style="margin-top: 4px;">START POKÉBALL</span>
-                    <span id="pokeballBtnSub" style="display:none; font-size:12px; font-weight:700;"></span>
-                </button>
-            </div>
-        
-            <!-- LIVE POKEBALL TELEMETRY DISPLAY -->
-            <div id="pbTelemetryBox" style="background: #111; border: 2px solid #333; border-radius: 10px; padding: 12px; margin-top: 10px; display: flex; flex-direction: column; gap: 8px;">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="font-size: 15px; font-weight: 900; color: #ff3344;">🎮 JOY-CON (R) TELEMETRY</span>
-                    <div style="display: flex; gap: 6px; align-items: center;">
-                        <button id="drawerPairJoyconBtn" class="btn-action" style="padding: 3px 8px; font-size: 12px; font-weight: 900; border-radius: 6px; border: 1px solid #0099ff; background: #002244; color: #00e5ff; cursor: pointer;">PAIR</button>
-                        <span id="pbConnectBadge" style="font-size: 13px; font-weight: 900; padding: 4px 10px; border-radius: 6px; background: #222; color: #888;">DISCONNECTED</span>
-                    </div>
-                </div>
-                <div style="display: flex; justify-content: space-between; font-family: monospace; font-size: 14px;">
-                    <div>Direction: <span id="pbDirReadout" style="color: #ffaa00; font-weight: 900;">CENTER</span></div>
-                    <div>Packets: <span id="pbPktReadout" style="color: #00ff66; font-weight: 900;">0</span></div>
-                </div>
-                <div style="display: flex; justify-content: space-between; font-family: monospace; font-size: 13px; color: #aaa;">
-                    <div>Joystick (X, Y): <span id="pbJoyReadout" style="color: #00e5ff; font-weight: 900;">--</span></div>
-                </div>
-                <div style="font-family: monospace; font-size: 12px; background: #000; padding: 6px 10px; border-radius: 6px; border: 1px solid #222;">
-                    Raw Packet Hex: <span id="pbRawHex" style="color: #ff00ff; font-weight: 700;">--</span>
-                </div>
-                <div style="display: flex; gap: 12px; align-items: center; font-size: 13px; font-weight: 900;">
-                    <span id="pbBtnA" style="padding: 6px 12px; border-radius: 6px; background: #222; color: #666;">Button A (Top Red)</span>
-                    <span id="pbBtnB" style="padding: 6px 12px; border-radius: 6px; background: #222; color: #666;">Button B (Stick Click)</span>
-                </div>
             </div>
         </div>
 
@@ -170,7 +139,15 @@
 
                     <!-- Central Hero Card Stage -->
                     <div id="carouselStage" class="carousel-stage">
-                        <!-- Populated dynamically by ui.renderAppCarousel -->
+                        <div class="carousel-hero-card">
+                            <div class="carousel-hero-header">
+                                <span class="carousel-hero-icon">🎮</span>
+                                <div class="carousel-hero-title-group">
+                                    <div class="carousel-hero-title">LOADING APPS...</div>
+                                    <div class="carousel-hero-desc">Connecting to app manager</div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- Right Arrow Button -->
@@ -183,7 +160,7 @@
                 <!-- Bottom Pagination Bar -->
                 <div id="carouselPagination" class="carousel-pagination">
                     <div id="carouselDots" class="carousel-dots"></div>
-                    <div id="carouselCounter" class="carousel-counter">APP 1 OF 7</div>
+                    <div id="carouselCounter" class="carousel-counter">LOADING APPS...</div>
                 </div>
 
                 <!-- Backward Compatibility Stub -->
@@ -1139,23 +1116,6 @@
                         <span id="drawerFollowerIcon" style="font-size:22px;">🦾</span>
                         <span id="drawerFollowerText">START TELEOP</span>
                     </button>
-                    <button id="drawerPokeballBtn" class="btn-action drawer-teleop-btn">
-                        <span id="drawerPokeballIcon" style="font-size:22px;">🔴</span>
-                        <span id="drawerPokeballText">POKÉBALL BLE</span>
-                    </button>
-                </div>
-
-                <!-- Pokéball Quick Telemetry Strip -->
-                <div id="drawerPbTelemetry" class="drawer-pb-box">
-                    <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <span style="font-size:11px; font-weight:800; color:#ff3344;">🔴 POKÉBALL TELEMETRY</span>
-                        <span id="drawerPbBadge" class="drawer-status-chip">DISCONNECTED</span>
-                    </div>
-                    <div style="display:flex; justify-content:space-between; font-family:monospace; font-size:11px; margin-top:4px;">
-                        <span>Dir: <strong id="drawerPbDir" style="color:#ffaa00;">CENTER</strong></span>
-                        <span>Stick: <strong id="drawerPbJoy" style="color:#00e5ff;">--</strong></span>
-                        <span>Packets: <strong id="drawerPbPkts" style="color:#00ff66;">0</strong></span>
-                    </div>
                 </div>
             </div>
         </div>

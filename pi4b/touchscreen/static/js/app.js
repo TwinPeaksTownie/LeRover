@@ -6,7 +6,6 @@ import {
     currentVerifiedPos,
     isLeaderRunning,
     isFollowerRunning,
-    isPokeballRunning,
     isMasterDaemonRunning,
     isStudioRunning,
     isClackPoseRunning,
@@ -47,8 +46,6 @@ import {
     setCurrentVerifiedPos,
     setIsLeaderRunning,
     setIsFollowerRunning,
-    setIsPokeballRunning,
-    setIsPokeballConnected,
     setIsMasterDaemonRunning,
     setIsStudioRunning,
     setIsClackPoseRunning,
@@ -82,7 +79,8 @@ import {
     setIsFetchingPresets,
     currentCarouselIndex,
     setCurrentCarouselIndex,
-    registeredAppsList
+    registeredAppsList,
+    gantryLimits
 } from './state.js';
 
 import * as api from './api.js';
@@ -134,7 +132,7 @@ export function sendSliderMove(targetVal) {
 
 export function nudgeSlider(delta) {
     let targetVal = currentVerifiedPos + delta;
-    targetVal = Math.max(100, Math.min(4800, targetVal));
+    targetVal = Math.max(gantryLimits.min, Math.min(gantryLimits.max, targetVal));
     sendSliderMove(targetVal);
 }
 
@@ -157,15 +155,15 @@ export function syncGantryPosition(pos) {
 }
 
 export function moveGantryMaxLeft() {
-    sendSliderMove(100);
+    sendSliderMove(gantryLimits.min);
 }
 
 export function moveGantryCenter() {
-    sendSliderMove(2400);
+    sendSliderMove(gantryLimits.center);
 }
 
 export function moveGantryMaxRight() {
-    sendSliderMove(4800);
+    sendSliderMove(gantryLimits.max);
 }
 
 export function toggleMacLeader() {
@@ -177,7 +175,7 @@ export function toggleMacLeader() {
         btn.style.color = '#ffaa00';
         if (txt) txt.innerText = action === 'stop' ? 'STOPPING...' : 'STARTING...';
     }
-    api.sendMacLeaderToggle(action).catch(() => {});
+    api.sendMacLeaderToggle(action).catch(err => console.debug('[UI Dispatch]', err));
 }
 
 export function toggleFollower() {
@@ -189,12 +187,7 @@ export function toggleFollower() {
         btn.style.color = '#ffaa00';
         if (txt) txt.innerText = action === 'stop' ? 'STOPPING...' : 'STARTING...';
     }
-    api.sendFollowerToggle(action).catch(() => {});
-}
-
-export function togglePokeballTeleop() {
-    const action = isPokeballRunning ? 'stop' : 'start';
-    api.sendPokeballTeleopToggle(action).catch(() => {});
+    api.sendFollowerToggle(action).catch(err => console.debug('[UI Dispatch]', err));
 }
 
 export function toggleServoStudio() {
@@ -207,7 +200,7 @@ export function toggleServoStudio() {
         if (txt) txt.innerText = action === 'stop' ? 'STOPPING...' : 'STARTING...';
     }
     setIsStudioRunning(action === 'start');
-    api.sendServoStudioToggle(action).catch(() => {});
+    api.sendServoStudioToggle(action).catch(err => console.debug('[UI Dispatch]', err));
 }
 
 export function toggleClackPose() {
@@ -227,7 +220,7 @@ export function toggleClackPose() {
         })
         .catch(() => {
             if (btn) btn.style.opacity = '1.0';
-            api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+            api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
         });
 }
 
@@ -250,7 +243,7 @@ export function toggleBeatBanditApp() {
             .catch(err => {
                 if (btn) btn.style.opacity = '1.0';
                 ui.setHeaderAlert('START FAILED');
-                api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+                api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
             });
     } else {
         if (isBeatBanditDancing) {
@@ -267,7 +260,7 @@ export function toggleBeatBanditApp() {
             .catch(err => {
                 if (btn) btn.style.opacity = '1.0';
                 ui.setHeaderAlert('STOP FAILED');
-                api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+                api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
             });
     }
 }
@@ -417,7 +410,7 @@ export function startBeatBanditTrack(urlOrId) {
             if (btn) btn.style.opacity = '1.0';
             if (d && d.status === 'error') {
                 ui.setHeaderAlert(d.message || 'PLAYBACK ERROR');
-                api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+                api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
                 return;
             }
             setIsBeatBanditAppRunning(true);
@@ -428,7 +421,7 @@ export function startBeatBanditTrack(urlOrId) {
         .catch(() => {
             if (btn) btn.style.opacity = '1.0';
             ui.setHeaderAlert('PLAYBACK ERROR');
-            api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+            api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
         });
 }
 
@@ -450,7 +443,7 @@ export function stopBeatBanditDance() {
         })
         .catch(() => {
             if (btn) btn.style.opacity = '1.0';
-            api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+            api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
         });
 }
 
@@ -474,7 +467,7 @@ export function startBeatBanditSectionPlay() {
         .then(d => {
             if (d && d.status === 'error') {
                 ui.setHeaderAlert(d.message || 'SECTION PLAY ERROR');
-                api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+                api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
                 return;
             }
             setIsBeatBanditAppRunning(true);
@@ -485,7 +478,7 @@ export function startBeatBanditSectionPlay() {
         })
         .catch(() => {
             ui.setHeaderAlert('PLAY ERROR');
-            api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+            api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
         });
 }
 
@@ -512,7 +505,7 @@ export function fetchBeatBanditTracks(targetTrackId) {
                 loadChoreographyForTrack(trk.track_id);
             }
         })
-        .catch(() => {})
+        .catch(err => console.debug('[UI Dispatch]', err))
         .finally(() => { setIsFetchingTracks(false); });
 }
 
@@ -688,7 +681,7 @@ export function submitDirectorFeedbackFlow(acceptAsIs = false) {
                 setActiveChoreoData(d.choreography);
                 ui.closeDirectorModal();
                 ui.renderTimeline();
-                api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+                api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
             } else {
                 console.error('Failed to synthesize choreography:', d);
                 ui.renderDirectorLoading('Error: ' + (d.message || 'Failed to synthesize choreography.'));
@@ -711,11 +704,11 @@ export function setClackThreshold(val) {
 }
 
 export function armLimpMode() {
-    api.sendArmTorque(false).catch(() => {});
+    api.sendArmTorque(false).catch(err => console.debug('[UI Dispatch]', err));
 }
 
 export function armSavePose() {
-    api.sendArmCapturePose().catch(() => {});
+    api.sendArmCapturePose().catch(err => console.debug('[UI Dispatch]', err));
 }
 
 export function commitOfficialPreset() {
@@ -724,7 +717,7 @@ export function commitOfficialPreset() {
         .then(() => {
             fetchPresetsList(true);
         })
-        .catch(() => {});
+        .catch(err => console.debug('[UI Dispatch]', err));
 }
 
 export function armResumePose() {
@@ -734,11 +727,11 @@ export function armResumePose() {
             appsStatus.innerText = '⚠️ START PIRANHA POSE FIRST';
             appsStatus.style.color = '#ffaa00';
         }
-        api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+        api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
         return;
     }
     const dur = currentConfig.arm_speed_sec || 1.0;
-    api.sendArmResumePose(dur, currentPresetMode).catch(() => {});
+    api.sendArmResumePose(dur, currentPresetMode).catch(err => console.debug('[UI Dispatch]', err));
 }
 
 export function triggerOverwritePreset(presetName, label) {
@@ -750,7 +743,7 @@ export function triggerOverwritePreset(presetName, label) {
     api.sendArmOverwritePreset(presetName, currentPresetMode)
         .then(r => r.json())
         .then(() => {
-            api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+            api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
 
             if (appsStatus) {
                 appsStatus.innerText = `✅ OVERWROTE ${label} (${currentPresetMode.toUpperCase()})`;
@@ -774,7 +767,7 @@ export function triggerSequenceAction() {
             appsStatus.innerText = '⚠️ START PIRANHA POSE FIRST';
             appsStatus.style.color = '#ffaa00';
         }
-        api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+        api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
         return;
     }
     if (currentPresetMode === 'demo') {
@@ -782,13 +775,13 @@ export function triggerSequenceAction() {
             appsStatus.innerText = '☠️ EXECUTING 4-CLICK ATTACK DEMO...';
             appsStatus.style.color = '#ff3344';
         }
-        api.sendArmAttackSequence().catch(() => {});
+        api.sendArmAttackSequence().catch(err => console.debug('[UI Dispatch]', err));
     } else {
         if (appsStatus) {
             appsStatus.innerText = `▶️ EXECUTING ${currentPresetMode.toUpperCase()} SEQUENCE...`;
             appsStatus.style.color = '#00ff66';
         }
-        api.sendArmExecuteSequence('sequence_' + currentPresetMode, currentPresetMode).catch(() => {});
+        api.sendArmExecuteSequence('sequence_' + currentPresetMode, currentPresetMode).catch(err => console.debug('[UI Dispatch]', err));
     }
 }
 
@@ -803,7 +796,7 @@ export function triggerMoveToPreset(presetName, label) {
             appsStatus.innerText = '⚠️ START PIRANHA POSE FIRST';
             appsStatus.style.color = '#ffaa00';
         }
-        api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+        api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
         return;
     }
     if (appsStatus) {
@@ -850,7 +843,7 @@ export function fetchPresetsList(forceRender = false) {
                 }
             }
         })
-        .catch(() => {})
+        .catch(err => console.debug('[UI Dispatch]', err))
         .finally(() => { setIsFetchingPresets(false); });
 }
 
@@ -913,7 +906,7 @@ export function triggerBackendRestart() {
 }
 
 export function triggerKillAll() {
-    api.sendKillAll().catch(() => {});
+    api.sendKillAll().catch(err => console.debug('[UI Dispatch]', err));
 }
 
 export function triggerJoyconRepair() {
@@ -960,13 +953,13 @@ export function triggerJoyconRepair() {
 
 export function triggerWifiRestore() {
     ui.setHeaderAlert('RESTORING WI-FI...');
-    api.sendWifiRestore().catch(() => {});
+    api.sendWifiRestore().catch(err => console.debug('[UI Dispatch]', err));
 }
 
 export function triggerWifiDisable() {
     if (window.confirm('Disable Wi-Fi on both Pis to test Direct Ethernet isolation? (10-min safety auto-restore active)')) {
         ui.setHeaderAlert('DISABLING WI-FI...');
-        api.sendWifiDisable().catch(() => {});
+        api.sendWifiDisable().catch(err => console.debug('[UI Dispatch]', err));
     }
 }
 
@@ -979,7 +972,7 @@ export function applyConfig(key, val) {
         .catch(() => {
             updateConfigKey(key, prevVal);
             ui.updateConfigUI();
-            api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+            api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
         });
 }
 
@@ -1031,6 +1024,31 @@ export function stepConfigVariable(direction) {
 // Sequential Telemetry Polling Loop
 // ==========================================
 
+let isFetchingAppsCatalog = false;
+export function fetchAndRenderAppsCatalog() {
+    if (isFetchingAppsCatalog) return Promise.resolve(false);
+    isFetchingAppsCatalog = true;
+    return api.fetchAppsListApi()
+        .then(r => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.json();
+        })
+        .then(d => {
+            if (d && Array.isArray(d.apps) && d.apps.length > 0) {
+                ui.renderDynamicAppLauncher(d.apps, handleAppCardClick);
+                return true;
+            }
+            return false;
+        })
+        .catch(err => {
+            console.warn('[Carousel] Apps catalog fetch deferred:', err);
+            return false;
+        })
+        .finally(() => {
+            isFetchingAppsCatalog = false;
+        });
+}
+
 export function pollTelemetry() {
     if (isPollingInProgress) return;
     setIsPollingInProgress(true);
@@ -1040,8 +1058,6 @@ export function pollTelemetry() {
             if (!r.ok) {
                 setIsFollowerRunning(false);
                 setIsLeaderRunning(false);
-                setIsPokeballRunning(false);
-                setIsPokeballConnected(false);
                 ui.renderButtonStates();
                 return null;
             }
@@ -1054,6 +1070,8 @@ export function pollTelemetry() {
                 const amApps = (data.hardware_telemetry && data.hardware_telemetry.apps) || data.apps;
                 if (Array.isArray(amApps) && amApps.length > 0) {
                     ui.renderDynamicAppLauncher(amApps, handleAppCardClick);
+                } else if (!registeredAppsList || registeredAppsList.length === 0) {
+                    fetchAndRenderAppsCatalog();
                 }
 
                 const lData = data.listener;
@@ -1095,8 +1113,6 @@ export function pollTelemetry() {
         .catch(() => {
             setIsFollowerRunning(false);
             setIsLeaderRunning(false);
-            setIsPokeballRunning(false);
-            setIsPokeballConnected(false);
             ui.renderButtonStates();
         })
         .finally(() => {
@@ -1119,13 +1135,11 @@ export function handleAppCardClick(app) {
         ui.openAppsSubView('listener');
     } else if (name === 'teleop_app') {
         toggleFollower();
-    } else if (name === 'pokeball_teleop_app') {
-        togglePokeballTeleop();
     } else if (name) {
         if (app && app.is_running) {
-            api.sendAppStop(name).then(() => pollTelemetry()).catch(() => {});
+            api.sendAppStop(name).then(() => pollTelemetry()).catch(err => console.debug('[UI Dispatch]', err));
         } else {
-            api.sendAppStart(name).then(() => pollTelemetry()).catch(() => {});
+            api.sendAppStart(name).then(() => pollTelemetry()).catch(err => console.debug('[UI Dispatch]', err));
         }
     }
 }
@@ -1221,7 +1235,6 @@ function bindEventListeners() {
     const dGMaxRight = document.getElementById('drawerGantryMaxRightBtn');
     const dLeaderBtn = document.getElementById('drawerLeaderBtn');
     const dFollowerBtn = document.getElementById('drawerFollowerBtn');
-    const dPokeballBtn = document.getElementById('drawerPokeballBtn');
 
     if (dPedLeft) dPedLeft.addEventListener('click', () => rotatePedestal('left'));
     if (dPedRight) dPedRight.addEventListener('click', () => rotatePedestal('right'));
@@ -1232,7 +1245,6 @@ function bindEventListeners() {
     if (dGMaxRight) dGMaxRight.addEventListener('click', () => moveGantryMaxRight());
     if (dLeaderBtn) dLeaderBtn.addEventListener('click', () => toggleMacLeader());
     if (dFollowerBtn) dFollowerBtn.addEventListener('click', () => toggleFollower());
-    if (dPokeballBtn) dPokeballBtn.addEventListener('click', () => togglePokeballTeleop());
 
     // 3. Navigation Rail (Backward Compatibility)
     const railGantry = document.getElementById('railBtnGantry');
@@ -1268,11 +1280,9 @@ function bindEventListeners() {
     // 5. Tab 2: Teleop Controllers (Tab Mode)
     const leaderBtn = document.getElementById('leaderBtn');
     const followerBtn = document.getElementById('followerBtn');
-    const pokeballBtn = document.getElementById('pokeballBtn');
 
     if (leaderBtn) leaderBtn.addEventListener('click', () => toggleMacLeader());
     if (followerBtn) followerBtn.addEventListener('click', () => toggleFollower());
-    if (pokeballBtn) pokeballBtn.addEventListener('click', () => togglePokeballTeleop());
 
     // 6. Tab 3: Dynamic & Static App Cards
     const launchClacker = document.getElementById('launchClackerBtn');
@@ -1472,7 +1482,7 @@ function bindEventListeners() {
             setTimelineOutTime(null);
         }
         ui.renderTimeline();
-        api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+        api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
     });
     if (setOutBtn) setOutBtn.addEventListener('click', () => {
         if (timelineInTime !== null && timelinePlayheadTime <= timelineInTime) {
@@ -1480,7 +1490,7 @@ function bindEventListeners() {
         }
         setTimelineOutTime(Number(timelinePlayheadTime.toFixed(1)));
         ui.renderTimeline();
-        api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+        api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
     });
     if (clearInOutBtn) clearInOutBtn.addEventListener('click', () => {
         setTimelineInTime(null);
@@ -2115,7 +2125,7 @@ function bindEventListeners() {
     });
 
     if (previewPoseBtn) previewPoseBtn.addEventListener('click', () => {
-        api.previewBeatBanditPose(currentCustomPoseJoints).catch(() => {});
+        api.previewBeatBanditPose(currentCustomPoseJoints).catch(err => console.debug('[UI Dispatch]', err));
     });
 
     if (capturePoseBtn) capturePoseBtn.addEventListener('click', () => {
@@ -2127,7 +2137,7 @@ function bindEventListeners() {
                 if (d.pose && activeChoreoData) {
                     activeChoreoData.poses[selectedPoseName] = d.pose;
                     ui.updatePoseSliders(d.pose);
-                    api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(() => {});
+                    api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
                 }
                 if (btn) btn.innerText = '🦾 CAPTURE FROM ARM';
             })
@@ -2459,23 +2469,26 @@ function initApp() {
         const savedBbPage = parseInt(params.get('bb_page') || localStorage.getItem('bb_page') || '0', 10);
         if (!isNaN(savedBbPage)) setBeatBanditTrackPage(savedBbPage);
         ui.renderBeatBanditTracksList(cachedBeatBanditTracks);
-    } catch(e) {}
+    } catch(e) { console.debug('[UI Catch]', e); }
 
-    // Dynamic App Catalog Discovery
-    api.fetchAppsListApi()
-        .then(r => r.json())
-        .then(d => {
-            if (d && Array.isArray(d.apps)) {
-                ui.renderDynamicAppLauncher(d.apps, handleAppCardClick);
+    // Fetch dynamic motor bounds and limits from backend
+    api.fetchMotorLimits();
+
+    // Dynamic App Catalog Discovery with exponential retry
+    const loadAppsWithRetry = (retries = 6, delayMs = 500) => {
+        fetchAndRenderAppsCatalog().then(success => {
+            if (!success && retries > 0) {
+                setTimeout(() => loadAppsWithRetry(retries - 1, Math.min(delayMs * 1.5, 3000)), delayMs);
             }
-        })
-        .catch(() => {});
+        });
+    };
+    loadAppsWithRetry();
 
     // Start sequential telemetry loop
     pollTelemetry();
 
     // Trigger deferred background launch of resident Vosk standby server now that Touch UI is loaded
-    api.startVoskService().catch(() => {});
+    api.startVoskService().catch(err => console.debug('[UI Dispatch]', err));
 }
 
 if (document.readyState === 'loading') {

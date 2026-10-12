@@ -112,14 +112,10 @@ class TeleopControlApp(BaseApp):
                 with urllib.request.urlopen(req, timeout=0.8) as response:
                     if response.status == 200:
                         data = json.loads(response.read().decode())
-                        leader_data = (
-                            data.get("leader", data)
-                            if isinstance(data.get("leader"), dict)
-                            else data
-                        )
+                        leader_data = data["leader"] if ("leader" in data and isinstance(data["leader"], dict)) else data
                         self.cached_leader_status = {
-                            "running": bool(leader_data.get("running", False)),
-                            "pid": str(leader_data.get("pid", "")),
+                            "running": bool(leader_data["running"]) if "running" in leader_data else False,
+                            "pid": str(leader_data["pid"]) if "pid" in leader_data else "",
                         }
                         consecutive_failures = 0
                     else:
@@ -197,7 +193,7 @@ class TeleopControlApp(BaseApp):
                     watchdog_active = False
 
                 except zmq.Again:
-                    pass
+                    time.sleep(0.001)
                 except Exception as e:
                     self.logger.error("Command handling failed: %s", e)
 

@@ -623,12 +623,6 @@ body {
     gap: 4px;
 }
 
-.drawer-pb-box {
-    background: #000;
-    border: 1px solid #222;
-    border-radius: 6px;
-    padding: 6px 8px;
-}
 
 .drawer-status-chip {
     font-size: 10px;

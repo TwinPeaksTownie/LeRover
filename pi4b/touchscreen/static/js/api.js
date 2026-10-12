@@ -2,6 +2,8 @@
  * Overlander 4 Touch Controller - API & Network Module
  */
 
+import { setGantryLimits } from './state.js';
+
 /**
  * Safe fetch helper with AbortController timeout and no-store caching
  */
@@ -21,12 +23,37 @@ export function fetchStatus(timestamp = Date.now()) {
     return safeFetch('/api/motor/telemetry?t=' + timestamp, {}, 1000);
 }
 
+export async function fetchMotorLimits() {
+    try {
+        const res = await safeFetch('/api/motor/limits', {}, 2000);
+        if (res.ok) {
+            const data = await res.json();
+            if (data.gantry_8) {
+                setGantryLimits(data.gantry_8);
+                const minEl = document.getElementById('gantryMinSpan');
+                const centerEl = document.getElementById('gantryCenterSpan');
+                const maxEl = document.getElementById('gantryMaxSpan');
+                if (minEl) minEl.textContent = `(${data.gantry_8.min} TICKS)`;
+                if (centerEl) centerEl.textContent = `(${data.gantry_8.center} TICKS)`;
+                if (maxEl) maxEl.textContent = `(${data.gantry_8.max} TICKS)`;
+                const slider = document.getElementById('gantrySlider');
+                if (slider) {
+                    slider.min = data.gantry_8.min;
+                    slider.max = data.gantry_8.max;
+                }
+            }
+        }
+    } catch (e) {
+        console.debug('Failed to fetch motor limits:', e);
+    }
+}
+
 // Gantry & Pedestal Motion
 export function sendSliderMove(targetVal) {
     return safeFetch('/api/motor/servo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ app_name: 'ui', servo_id: 8, target: parseInt(targetVal, 10) / 100.0 })
+        body: JSON.stringify({ app_name: 'ui', servo_id: 8, ticks: parseInt(targetVal, 10) })
     }, 2500);
 }
 
@@ -57,14 +84,6 @@ export function sendMacLeaderToggle(action) {
 
 export function sendFollowerToggle(action) {
     return safeFetch('/api/follower_toggle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action })
-    }, 2500);
-}
-
-export function sendPokeballTeleopToggle(action) {
-    return safeFetch('/api/pokeball_teleop_toggle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action })
@@ -127,7 +146,7 @@ export function sendBeatBanditStop() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'stop' })
-    }, 1000).catch(() => {});
+    }, 1000).catch(err => console.debug('[UI Dispatch]', err));
 
     return safeFetch('/api/apps/beat_bandit/stop', {
         method: 'POST',

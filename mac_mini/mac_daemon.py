@@ -177,8 +177,8 @@ def download_audio_from_youtube(url: str, track_id: str) -> Path:
     sf.write(str(target_wav), y.T, 44100, subtype='PCM_16')
     try:
         raw_path.unlink()
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("Failed unlinking raw audio file %s: %s", raw_path, e)
     
     logger.info(f"Standardized audio to 44.1kHz stereo: {target_wav}")
     return target_wav

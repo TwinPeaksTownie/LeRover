@@ -179,17 +179,18 @@ class TeleopApp:
     def process_report(self, report: dict):
         now = time.time()
         if "stick" in report:
-            self.current_x = report["stick"].get("norm_x", 0.0)
-            self.current_y = report["stick"].get("norm_y", 0.0)
+            stick = report["stick"]
+            self.current_x = stick["norm_x"] if "norm_x" in stick else 0.0
+            self.current_y = stick["norm_y"] if "norm_y" in stick else 0.0
 
         if "buttons" in report:
             btn = report["buttons"]
-            self.btn_r = bool(btn.get("r", False) or btn.get("R", False))
-            self.btn_zr = bool(btn.get("zr", False) or btn.get("ZR", False))
+            self.btn_r = bool(btn["r"] if "r" in btn else (btn["R"] if "R" in btn else False))
+            self.btn_zr = bool(btn["zr"] if "zr" in btn else (btn["ZR"] if "ZR" in btn else False))
 
             # Detect B release for B Click mode switch
-            b_pressed = btn.get("b", False) or btn.get("B", False)
-            was_b_pressed = self.prev_buttons.get("b", False) or self.prev_buttons.get("B", False)
+            b_pressed = bool(btn["b"] if "b" in btn else (btn["B"] if "B" in btn else False))
+            was_b_pressed = bool(self.prev_buttons["b"] if "b" in self.prev_buttons else (self.prev_buttons["B"] if "B" in self.prev_buttons else False))
             if b_pressed and not was_b_pressed:
                 self.b_press_time = now
             elif not b_pressed and was_b_pressed:
@@ -199,7 +200,7 @@ class TeleopApp:
 
             # Rising edge for other app buttons
             for name, pressed in btn.items():
-                was_pressed = self.prev_buttons.get(name, False)
+                was_pressed = self.prev_buttons[name] if name in self.prev_buttons else False
                 if pressed and not was_pressed:
                     if name in ("sr", "SR", "r_sr"):
                         self.on_speed_step(self.speed_step_pct)
@@ -246,8 +247,8 @@ class TeleopApp:
 
             try:
                 msg = self.sub_socket.recv_json(flags=zmq.NOBLOCK)
-                if msg.get("endpoint") == "/joycon/state":
-                    self.process_report(msg.get("payload", {}))
+                if "endpoint" in msg and msg["endpoint"] == "/joycon/state":
+                    self.process_report(msg["payload"] if "payload" in msg else {})
             except zmq.Again:
                 time.sleep(0.01)
             except Exception as e:

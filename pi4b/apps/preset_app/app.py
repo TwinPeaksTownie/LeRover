@@ -17,20 +17,86 @@ import urllib.request
 from pathlib import Path
 from typing import Optional, Dict, Any, Tuple, List, Union
 
-from app_manager import BaseApp, AppMetadata
-from robot_backend import RobotBackend, SERIAL_LOCK, pct_to_ticks_s7, ticks_to_pct_s7, degrees_to_ticks_s7
+try:
+    from app_manager import BaseApp, AppMetadata
+except ImportError:
+    try:
+        from daemon.app_manager import BaseApp, AppMetadata
+    except ImportError:
+        try:
+            from pi4b.daemon.app_manager import BaseApp, AppMetadata
+        except ImportError:
+            class AppMetadata:
+                def __init__(self, **kw): self.__dict__.update(kw)
+            class BaseApp:
+                def __init__(self, running_on_pi=True): self.running_on_pi = running_on_pi
 
 try:
-    import network_resolver
+    from robot_backend import RobotBackend, SERIAL_LOCK
 except ImportError:
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "pi4b"))
-    import network_resolver
+    try:
+        from daemon.backend import RobotBackend
+    except ImportError:
+        try:
+            from pi4b.daemon.backend import RobotBackend
+        except ImportError:
+            RobotBackend = None
+    SERIAL_LOCK = threading.Lock()
+
+def pct_to_ticks_s7(pct: float, cal: dict) -> int:
+    if "aux_7" in cal:
+        cfg = cal["aux_7"]
+    elif "7" in cal:
+        cfg = cal["7"]
+    elif 7 in cal:
+        cfg = cal[7]
+    else:
+        cfg = cal
+    rmin = cfg["range_min"] if "range_min" in cfg else cfg["min_ticks"]
+    rmax = cfg["range_max"] if "range_max" in cfg else cfg["max_ticks"]
+    return int(rmin + (pct / 100.0) * (rmax - rmin))
+
+def ticks_to_pct_s7(ticks: int, cal: dict) -> float:
+    if "aux_7" in cal:
+        cfg = cal["aux_7"]
+    elif "7" in cal:
+        cfg = cal["7"]
+    elif 7 in cal:
+        cfg = cal[7]
+    else:
+        cfg = cal
+    rmin = cfg["range_min"] if "range_min" in cfg else cfg["min_ticks"]
+    rmax = cfg["range_max"] if "range_max" in cfg else cfg["max_ticks"]
+    return round(((ticks - rmin) / float(rmax - rmin)) * 100.0, 2)
+
+def degrees_to_ticks_s7(deg: float, cal: dict) -> int:
+    if "aux_7" in cal:
+        cfg = cal["aux_7"]
+    elif "7" in cal:
+        cfg = cal["7"]
+    elif 7 in cal:
+        cfg = cal[7]
+    else:
+        cfg = cal
+    rmin = cfg["range_min"] if "range_min" in cfg else cfg["min_ticks"]
+    rmax = cfg["range_max"] if "range_max" in cfg else cfg["max_ticks"]
+    return int(rmin + (deg / 360.0) * (rmax - rmin))
 
 try:
-    import audio_resolver
+    from daemon import network_resolver
 except ImportError:
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "pi4b"))
-    import audio_resolver
+    try:
+        from pi4b.daemon import network_resolver
+    except ImportError:
+        class network_resolver:
+            @staticmethod
+            def get_pi4b_ip(prefer_port=8082):
+                return "127.0.0.1"
+
+class audio_resolver:
+    @staticmethod
+    def get_audio_filename(kind: str) -> str:
+        return f"{kind}.wav" if not str(kind).endswith(".wav") else str(kind)
 
 try:
     from rover.rover_controller import RoverController
@@ -184,9 +250,9 @@ class PiranhaPoseApp(BaseApp):
         while not stop_event.is_set():
             try:
                 msg = sub_socket.recv_json(flags=zmq.NOBLOCK)
-                if msg.get("endpoint") == "/joycon/state":
-                    payload = msg.get("payload", {})
-                    imu = payload.get("imu")
+                if "endpoint" in msg and msg["endpoint"] == "/joycon/state":
+                    payload = msg["payload"] if "payload" in msg else {}
+                    imu = payload["imu"] if "imu" in payload else None
                     if imu and "accel" in imu:
                         accel = imu["accel"]
                         mag = math.sqrt(accel["x"]**2 + accel["y"]**2 + accel["z"]**2)
@@ -638,7 +704,7 @@ class PiranhaPoseApp(BaseApp):
                         raise
                 with backend.lock:
                     backend.servos[7]["pos"] = s7_tick
-                    backend.servos[7]["raw"] = s7_tick % 4096
+                    backend.servos[7]["raw"] = s7_tick
                     backend.servos[7]["normalized"] = round(float(pct_s7), 2)
                     backend.servos[7]["torque"] = True
                     backend.servos[7]["connected"] = True
@@ -984,3 +1050,27 @@ class PiranhaPoseApp(BaseApp):
 
 # Backward compatibility alias for main.py and clack_pose_app shim
 ClackPoseApp = PiranhaPoseApp
+
+if __name__ == "__main__":
+    import signal
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    logger = logging.getLogger("so101.app.piranha_pose")
+    logger.info("Initializing PiranhaPoseApp standalone process...")
+    app = PiranhaPoseApp()
+    stop_event = threading.Event()
+
+    def _sig_handler(signum, frame):
+        logger.info("Caught shutdown signal, stopping PiranhaPoseApp...")
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, _sig_handler)
+    signal.signal(signal.SIGTERM, _sig_handler)
+
+    logger.info("Starting PiranhaPoseApp ZMQ listener loop...")
+    try:
+        app.run(None, stop_event)
+    except KeyboardInterrupt:
+        logger.info("PiranhaPoseApp interrupted by user.")
+    finally:
+        stop_event.set()
+        logger.info("PiranhaPoseApp exited cleanly.")

@@ -4,56 +4,64 @@
     "drive_mode": 0,
     "homing_offset": -33,
     "range_min": 743,
-    "range_max": 3458
+    "range_max": 3458,
+    "default_speed": 400
   },
   "shoulder_lift": {
     "id": 2,
     "drive_mode": 0,
     "homing_offset": -36,
     "range_min": 915,
-    "range_max": 3273
+    "range_max": 3273,
+    "default_speed": 400
   },
   "elbow_flex": {
     "id": 3,
     "drive_mode": 0,
     "homing_offset": 667,
     "range_min": 154,
-    "range_max": 2334
+    "range_max": 2334,
+    "default_speed": 400
   },
   "wrist_flex": {
     "id": 4,
     "drive_mode": 0,
     "homing_offset": -69,
     "range_min": 805,
-    "range_max": 3142
+    "range_max": 3142,
+    "default_speed": 400
   },
   "wrist_roll": {
     "id": 5,
     "drive_mode": 0,
     "homing_offset": 81,
     "range_min": 66,
-    "range_max": 3894
+    "range_max": 3894,
+    "default_speed": 400
   },
   "gripper": {
     "id": 6,
     "drive_mode": 0,
     "homing_offset": 63,
     "range_min": 1456,
-    "range_max": 2901
+    "range_max": 2901,
+    "default_speed": 400
   },
   "aux_7": {
     "id": 7,
     "drive_mode": 0,
     "homing_offset": 0,
-    "range_min": 0,
-    "range_max": 4095
+    "range_min": 172,
+    "range_max": 3924,
+    "default_speed": 400
   },
   "gantry_8": {
     "id": 8,
-    "drive_mode": 0,
+    "drive_mode": 3,
     "homing_offset": 0,
-    "range_min": 0,
-    "range_max": 4095
+    "range_min": 100,
+    "range_max": 4700,
+    "default_speed": 400
   },
   "motion_defaults": {
     "default_speed": 2400,

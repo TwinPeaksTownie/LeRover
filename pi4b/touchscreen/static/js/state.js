@@ -5,8 +5,6 @@
 export let currentVerifiedPos = 2503;
 export let isLeaderRunning = false;
 export let isFollowerRunning = false;
-export let isPokeballRunning = false;
-export let isPokeballConnected = false;
 export let isMasterDaemonRunning = false;
 export let isRobotReady = false;
 export let isDrivetrainConnected = false;
@@ -43,6 +41,12 @@ export let isDrawerOpen = false;
 export let registeredAppsList = [];
 export let activeBreadcrumbs = ['APPS'];
 export let auxCalibrationData = null;
+export let gantryLimits = { min: 100, max: 4700, center: 2400 };
+export function setGantryLimits(val) {
+    if (val && typeof val === 'object') {
+        gantryLimits = { ...gantryLimits, ...val };
+    }
+}
 export let currentCarouselIndex = 0;
 export function setCurrentCarouselIndex(val) {
     const parsed = parseInt(val, 10);
@@ -104,8 +108,6 @@ export let isFetchingPresets = false;
 export function setCurrentVerifiedPos(val) { currentVerifiedPos = val; }
 export function setIsLeaderRunning(val) { isLeaderRunning = !!val; }
 export function setIsFollowerRunning(val) { isFollowerRunning = !!val; }
-export function setIsPokeballRunning(val) { isPokeballRunning = !!val; }
-export function setIsPokeballConnected(val) { isPokeballConnected = !!val; }
 export function setIsMasterDaemonRunning(val) { isMasterDaemonRunning = !!val; }
 export function setIsRobotReady(val) { isRobotReady = !!val; }
 export function setIsDrivetrainConnected(val) { isDrivetrainConnected = !!val; }

@@ -8,7 +8,18 @@ import subprocess
 import zmq
 from typing import Optional
 
-logger = logging.getLogger("daemon.app_manager")
+class AppMetadata:
+    def __init__(self, name: str = "", title: str = "", description: str = "", version: str = "", tags: list = None, icon: str = ""):
+        self.name = name
+        self.title = title
+        self.description = description
+        self.version = version
+        self.tags = tags or []
+        self.icon = icon
+
+class BaseApp:
+    def __init__(self, running_on_pi: bool = True):
+        self.running_on_pi = running_on_pi
 
 class AppManager:
     """Traffic cop that manages which app has priority to drive the hardware."""
@@ -63,8 +74,8 @@ class AppManager:
         while True:
             try:
                 msg = self.sub_socket.recv_json()
-                endpoint = msg.get("endpoint")
-                payload = msg.get("payload", {})
+                endpoint = msg["endpoint"] if "endpoint" in msg else None
+                payload = msg["payload"] if "payload" in msg else {}
 
                 if endpoint == "/joycon/heartbeat":
                     self.joycon_heartbeat = time.time()
@@ -84,20 +95,21 @@ class AppManager:
         btns = state["buttons"]
         
         # Check universal buttons (supporting both lower and uppercase keys)
-        btn_y = bool(btns.get("y", False) or btns.get("Y", False))
-        btn_a = bool(btns.get("a", False) or btns.get("A", False))
-        btn_b = bool(btns.get("b", False) or btns.get("B", False))
+        btn_y = bool(btns["y"] if "y" in btns else (btns["Y"] if "Y" in btns else False))
+        btn_a = bool(btns["a"] if "a" in btns else (btns["A"] if "A" in btns else False))
+        btn_b = bool(btns["b"] if "b" in btns else (btns["B"] if "B" in btns else False))
 
         for key, pressed in [("Y", btn_y), ("A", btn_a), ("B", btn_b)]:
-            prev = self.btn_prev.get(key, False)
+            prev = self.btn_prev[key] if key in self.btn_prev else False
             if pressed and not prev:
                 # Button pressed down
                 self.press_start[key] = now
                 self.hold_triggered[key] = False
             elif pressed and prev:
                 # Button being held
-                duration = now - self.press_start.get(key, now)
-                if duration >= 2.0 and not self.hold_triggered.get(key, False):
+                duration = now - (self.press_start[key] if key in self.press_start else now)
+                is_held = self.hold_triggered[key] if key in self.hold_triggered else False
+                if duration >= 2.0 and not is_held:
                     self.hold_triggered[key] = True
                     if key == "A":
                         logger.info("⏱️ Detected A_HOLD_2S on Joy-Con")
@@ -107,8 +119,9 @@ class AppManager:
                         self.execute_universal_action("B_HOLD_2S")
             elif not pressed and prev:
                 # Button released
-                duration = now - self.press_start.get(key, now)
-                if not self.hold_triggered.get(key, False):
+                duration = now - (self.press_start[key] if key in self.press_start else now)
+                is_held = self.hold_triggered[key] if key in self.hold_triggered else False
+                if not is_held:
                     if key == "Y" and duration < 1.0:
                         logger.info("👆 Detected Y_CLICK on Joy-Con")
                         self.execute_universal_action("Y_CLICK")
@@ -152,32 +165,63 @@ class AppManager:
             try:
                 with open(cfg_path, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
-                    return cfg.get("chimes", {}).get("app_start")
+                    if "chimes" in cfg and "app_start" in cfg["chimes"]:
+                        return cfg["chimes"]["app_start"]
             except Exception as e:
                 logger.debug(f"Failed to read chime from {cfg_path}: {e}")
         return "app_start"
 
+    def discover_apps(self) -> list[dict]:
+        apps_root = os.path.join(self.repo_root, "pi4b", "apps")
+        discovered = []
+        if not os.path.exists(apps_root):
+            return discovered
+        for entry in sorted(os.listdir(apps_root)):
+            app_dir = os.path.join(apps_root, entry)
+            cfg_path = os.path.join(app_dir, "config.json")
+            if os.path.isdir(app_dir) and os.path.isfile(cfg_path):
+                try:
+                    with open(cfg_path, "r", encoding="utf-8") as f:
+                        cfg = json.load(f)
+                    name = cfg["name"]
+                    script_path = os.path.join(app_dir, "app.py")
+                    discovered.append({
+                        "name": name,
+                        "folder": entry,
+                        "title": cfg["title"],
+                        "icon": cfg["icon"],
+                        "description": cfg["description"],
+                        "tags": cfg["tags"],
+                        "script": script_path if os.path.exists(script_path) else None,
+                        "is_running": (self.active_app in (name, entry))
+                    })
+                except Exception as e:
+                    logger.error("Failed to load app config from %s: %s", cfg_path, e)
+        return discovered
+
     def launch_app(self, app_name: str) -> bool:
         self.stop_active_app(send_sigint=True)
 
-        app_script_map = {
-            "joycon_app": os.path.join(self.repo_root, "pi4b", "apps", "joycon_app", "app.py"),
-            "listener_app": os.path.join(self.repo_root, "pi4b", "apps", "listener_app", "app.py"),
-            "preset_app": os.path.join(self.repo_root, "pi4b", "apps", "preset_app", "app.py"),
-        }
-        script = app_script_map.get(app_name)
+        script = None
+        target_name = app_name
+        for app in self.discover_apps():
+            if app_name in (app["name"], app["folder"]):
+                script = app["script"]
+                target_name = app["name"]
+                break
+
         if not script or not os.path.exists(script):
-            logger.error(f"Cannot launch app: unknown or missing script '{script}'")
+            logger.error(f"Cannot launch app: unknown or missing script '{script}' for app '{app_name}'")
             return False
 
-        logger.info(f"🚀 Spawning '{app_name}' from {script}...")
+        logger.info(f"🚀 Spawning '{target_name}' from {script}...")
         try:
             env = dict(os.environ)
             env["PYTHONPATH"] = f"{self.repo_root}:{os.path.join(self.repo_root, 'pi4b')}"
             proc = subprocess.Popen([sys.executable, script], env=env)
             with self._lock:
                 self.active_proc = proc
-                self.active_app = app_name
+                self.active_app = target_name
                 self.last_ping = time.time()
 
             # Confirm process startup using the app's scoped config variable
@@ -251,6 +295,8 @@ class AppManager:
                 return True
             if self.active_app == app_name and (now - self.last_ping) > self.timeout_sec:
                 self.active_app = None
+            if self.active_app is None and app_name in ("ui", "system", "manual"):
+                return True
             return False
 
 if __name__ == "__main__":

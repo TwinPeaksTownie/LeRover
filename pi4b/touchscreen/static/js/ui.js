@@ -6,8 +6,6 @@ import {
     currentVerifiedPos,
     isLeaderRunning,
     isFollowerRunning,
-    isPokeballRunning,
-    isPokeballConnected,
     isMasterDaemonRunning,
     isRobotReady,
     isDrivetrainConnected,
@@ -56,8 +54,6 @@ import {
     setCurrentVerifiedPos,
     setIsLeaderRunning,
     setIsFollowerRunning,
-    setIsPokeballRunning,
-    setIsPokeballConnected,
     setIsMasterDaemonRunning,
     setIsRobotReady,
     setIsDrivetrainConnected,
@@ -100,6 +96,7 @@ import {
     setAuxCalibrationData,
     currentCarouselIndex,
     setCurrentCarouselIndex,
+    gantryLimits,
     setLastRenderedButtonsKey,
     setLastRenderedConfigKey,
     setLastRenderedSliderText,
@@ -115,7 +112,7 @@ export function setHeaderAlert(msg) {
 }
 
 export function renderButtonStates() {
-    const stateKey = `${isFollowerRunning}_${isLeaderRunning}_${isStudioRunning}_${isClackPoseRunning}_${isBeatBanditAppRunning}_${isBeatBanditDancing}_${isListenerAppRunning}_${isMasterDaemonRunning}_${isRobotReady}_${isDrivetrainConnected}_${isServosPowered}_${isPokeballRunning}_${isPokeballConnected}`;
+    const stateKey = `${isFollowerRunning}_${isLeaderRunning}_${isStudioRunning}_${isClackPoseRunning}_${isBeatBanditAppRunning}_${isBeatBanditDancing}_${isListenerAppRunning}_${isMasterDaemonRunning}_${isRobotReady}_${isDrivetrainConnected}_${isServosPowered}`;
     if (lastRenderedButtonsKey === stateKey) {
         return; // Zero DOM mutations when state is unchanged!
     }
@@ -328,40 +325,6 @@ export function renderButtonStates() {
         }
     }
 
-    // Pokéball Teleop button
-    const pokeballBtn = document.getElementById('pokeballBtn');
-    const pbTitle = document.getElementById('pokeballBtnTitle');
-    const pbSub = document.getElementById('pokeballBtnSub');
-    if (pokeballBtn) {
-        if (!isPokeballRunning) {
-            pokeballBtn.style.borderColor = '#444444';
-            pokeballBtn.style.color = '#ffffff';
-            pokeballBtn.style.background = '#181818';
-            if (pbTitle) pbTitle.innerText = 'START POKÉBALL';
-            if (pbSub) pbSub.style.display = 'none';
-        } else if (isPokeballConnected) {
-            pokeballBtn.style.borderColor = '#00ff66';
-            pokeballBtn.style.color = '#00ff66';
-            pokeballBtn.style.background = 'rgba(0, 255, 102, 0.15)';
-            if (pbTitle) pbTitle.innerText = 'POKÉBALL CONNECTED';
-            if (pbSub) {
-                pbSub.style.display = 'block';
-                pbSub.innerText = '(Click to Stop)';
-                pbSub.style.color = '#aaffcc';
-            }
-        } else {
-            pokeballBtn.style.borderColor = '#ff3344';
-            pokeballBtn.style.color = '#ff3344';
-            pokeballBtn.style.background = 'rgba(255, 51, 68, 0.15)';
-            if (pbTitle) pbTitle.innerText = 'SEARCHING BLE...';
-            if (pbSub) {
-                pbSub.style.display = 'block';
-                pbSub.innerText = 'Press Button to Wake';
-                pbSub.style.color = '#ff8899';
-            }
-        }
-    }
-
     // Drawer Teleop & Input Buttons
     const drawerFollowerBtn = document.getElementById('drawerFollowerBtn');
     const drawerFollowerText = document.getElementById('drawerFollowerText');
@@ -376,15 +339,6 @@ export function renderButtonStates() {
         drawerLeaderBtn.style.borderColor = isLeaderRunning ? '#00e5ff' : '#444444';
         drawerLeaderBtn.style.color = isLeaderRunning ? '#00e5ff' : '#ffffff';
         if (drawerLeaderText) drawerLeaderText.innerText = isLeaderRunning ? 'STOP LEADER' : 'START LEADER';
-    }
-    const drawerPokeballBtn = document.getElementById('drawerPokeballBtn');
-    const drawerPokeballText = document.getElementById('drawerPokeballText');
-    if (drawerPokeballBtn) {
-        drawerPokeballBtn.style.borderColor = isPokeballRunning ? (isPokeballConnected ? '#00ff66' : '#ffaa00') : '#444444';
-        drawerPokeballBtn.style.color = isPokeballRunning ? (isPokeballConnected ? '#00ff66' : '#ffaa00') : '#ffffff';
-        if (drawerPokeballText) {
-            drawerPokeballText.innerText = isPokeballRunning ? (isPokeballConnected ? 'POKÉBALL ACTIVE' : 'SEARCHING BLE') : 'POKÉBALL BLE';
-        }
     }
 
     // Dynamic Launcher Card Badges
@@ -849,7 +803,7 @@ export function renderDynamicAppLauncher(appsList, onCardClick) {
 }
 
 export function switchTab(tabId) {
-    try { localStorage.setItem('active_tab', tabId); } catch(e) {}
+    try { localStorage.setItem('active_tab', tabId); } catch(e) { console.debug('[UI Catch]', e); }
     document.querySelectorAll('.rail-btn').forEach(btn => btn.classList.remove('active'));
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
 
@@ -899,7 +853,7 @@ export function switchTab(tabId) {
 
 export function openAppsSubView(subview) {
     setCurrentAppsSubView(subview);
-    try { localStorage.setItem('apps_subview', subview); } catch(e) {}
+    try { localStorage.setItem('apps_subview', subview); } catch(e) { console.debug('[UI Catch]', e); }
     const vLauncher = document.getElementById('appsViewLauncher');
     const vClacker = document.getElementById('appsViewClacker');
     const vStudio = document.getElementById('appsViewStudio');
@@ -939,7 +893,7 @@ export function openAppsSubView(subview) {
 
 export function openBackendSubView(subview) {
     setCurrentBackendSubView(subview);
-    try { localStorage.setItem('backend_subview', subview); } catch(e) {}
+    try { localStorage.setItem('backend_subview', subview); } catch(e) { console.debug('[UI Catch]', e); }
     const vMain = document.getElementById('backendViewMain');
     const vPower = document.getElementById('backendViewPower');
     const vConfig = document.getElementById('backendViewConfig');
@@ -951,7 +905,7 @@ export function openBackendSubView(subview) {
 
 export function switchAppsMode(mode) {
     setCurrentAppsMode(mode);
-    try { localStorage.setItem('apps_mode', mode); } catch(e) {}
+    try { localStorage.setItem('apps_mode', mode); } catch(e) { console.debug('[UI Catch]', e); }
     const controlsEl = document.getElementById('appsModeControls');
     const presetsEl = document.getElementById('appsModePresets');
     if (mode === 'presets') {
@@ -966,7 +920,7 @@ export function switchAppsMode(mode) {
 
 export function setPresetsMode(mode) {
     setCurrentPresetMode(mode);
-    try { localStorage.setItem('preset_mode', mode); } catch(e) {}
+    try { localStorage.setItem('preset_mode', mode); } catch(e) { console.debug('[UI Catch]', e); }
     ['normal', 'demo', 'angry', 'dance'].forEach(m => {
         const tab = document.getElementById('modeTab' + m.charAt(0).toUpperCase() + m.slice(1));
         if (tab) {
@@ -1204,8 +1158,6 @@ export function updateTelemetryUI(data) {
         }
         setIsFollowerRunning(false);
         setIsLeaderRunning(false);
-        setIsPokeballRunning(false);
-        setIsPokeballConnected(false);
         const topVoskDot = document.getElementById('topVoskDot');
         if (topVoskDot) topVoskDot.className = 'status-led led-red';
         const topVoskLabel = document.getElementById('topVoskLabel');
@@ -1216,17 +1168,20 @@ export function updateTelemetryUI(data) {
 
     // 1. Motor Position Readout (Tab 1)
     const ht = data.hardware_telemetry || {};
-    const servos = ht.servos || data.servos || {};
-    const m7 = servos['7'];
-    const m8 = servos['8'];
-    let m7Str = (m7 && m7.angle !== undefined && m7.angle !== null) ? m7.angle + '°' : '--°';
-    let m8Str = (m8 && m8.pos !== undefined && m8.pos !== null) ? m8.pos + ' ticks' : '--';
-    if (m8 && m8.pos !== undefined && m8.pos !== null) setCurrentVerifiedPos(m8.pos);
+    const servoDict = (ht.servos && ht.servos.servos) ? ht.servos.servos : (ht.servos || data.servos || {});
+    const m7 = servoDict['7'] || servoDict[7];
+    const m8 = servoDict['8'] || servoDict[8];
+    const m7Angle = (m7 && (m7.angle !== undefined ? m7.angle : (m7.normalized !== undefined && m7.normalized !== null ? Math.round(m7.normalized * 3.6) : null)));
+    let m7Str = (m7Angle !== undefined && m7Angle !== null) ? m7Angle + '°' : '--°';
+    const m8Pos = (m8 && (m8.pos !== undefined ? m8.pos : m8.raw));
+    let m8Str = (m8Pos !== undefined && m8Pos !== null) ? m8Pos + ' ticks' : '--';
+    if (m8Pos !== undefined && m8Pos !== null) setCurrentVerifiedPos(m8Pos);
 
     const sliderTextKey = `${m7Str}_${m8Str}`;
-    if (lastRenderedSliderText !== sliderTextKey) {
+    const sliderEl = document.getElementById('sliderValDisplay');
+    const isTempText = sliderEl && (sliderEl.innerText.includes('SENDING') || sliderEl.innerText.includes('STEPPING') || sliderEl.innerText.includes('SYNCING'));
+    if (lastRenderedSliderText !== sliderTextKey || isTempText) {
         setLastRenderedSliderText(sliderTextKey);
-        const sliderEl = document.getElementById('sliderValDisplay');
         if (sliderEl) {
             sliderEl.innerHTML = `<span style="color:#ff9900;">Pedestal: ${m7Str}</span> <span style="color:#666;">|</span> <span style="color:#00e5ff;">Gantry: ${m8Str}</span>`;
         }
@@ -1238,7 +1193,7 @@ export function updateTelemetryUI(data) {
 
     // App Manager & Service State
     const ams = ht.app_manager_status || {};
-    let activeAppName = ht.current_app || ams.current_app;
+    let activeAppName = (data && data.active_app) || ht.current_app || ams.current_app;
     if (!activeAppName && Array.isArray(ht.apps)) {
         const runningAppObj = ht.apps.find(a => a.is_running);
         if (runningAppObj) activeAppName = runningAppObj.name;
@@ -1276,9 +1231,6 @@ export function updateTelemetryUI(data) {
     } else if (currentApp === 'clack_pose_app' || currentApp === 'piranha_pose_app') {
         teleopStatusStr = 'PIRANHA POSE ACTIVE';
         teleopStatusColor = '#00e5ff';
-    } else if (currentApp === 'pokeball_teleop_app') {
-        teleopStatusStr = 'POKEBALL ACTIVE';
-        teleopStatusColor = '#ff3344';
     } else if (currentApp === 'ornith_voice') {
         const ost = data.ornith_state;
         if (!ost) {
@@ -1288,7 +1240,7 @@ export function updateTelemetryUI(data) {
             teleopStatusStr = (ost === 'AWAITING_INPUT') ? 'TAP B TO SPEAK' : `ORNITH ${ost.toUpperCase()}`;
             teleopStatusColor = (ost === 'LISTENING') ? '#00ff66' : (ost === 'THINKING' ? '#ffaa00' : (ost === 'SPEAKING' ? '#ff00cc' : '#00e5ff'));
         }
-    } else if (data.daemon_running) {
+    } else if (data.daemon_running || data.backend_online) {
         teleopStatusStr = 'DAEMON READY';
         teleopStatusColor = '#00e5ff';
     }
@@ -1336,114 +1288,6 @@ export function updateTelemetryUI(data) {
     setIsRobotReady(isRbtReady);
     setCurrentBusVoltage(busVoltVal);
     setIsMasterDaemonRunning(!!data.backend_online);
-
-    // Parse Pokeball Live Telemetry
-    if (pkTelem || pkData) {
-        const badge = document.getElementById('pbConnectBadge');
-        const joy = document.getElementById('pbJoyReadout');
-        const dir = document.getElementById('pbDirReadout');
-        const rawHex = document.getElementById('pbRawHex');
-        const pkt = document.getElementById('pbPktReadout');
-        const btnA = document.getElementById('pbBtnA');
-        const btnB = document.getElementById('pbBtnB');
-        const activeTelem = pkTelem || pkData;
-
-        const drawerPbBadge = document.getElementById('drawerPbBadge');
-        const drawerPbDir = document.getElementById('drawerPbDir');
-        const drawerPbJoy = document.getElementById('drawerPbJoy');
-        const drawerPbPkts = document.getElementById('drawerPbPkts');
-
-        if (badge) {
-            if (isPokeballConnected) {
-                badge.innerText = '🟢 CONNECTED';
-                badge.style.background = 'rgba(0,255,102,0.2)';
-                badge.style.color = '#00ff66';
-            } else if (isPokeballRunning) {
-                badge.innerText = '🔴 SEARCHING (NOT CONNECTED)';
-                badge.style.background = 'rgba(255,51,68,0.2)';
-                badge.style.color = '#ff3344';
-            } else {
-                badge.innerText = '⚪ DISCONNECTED';
-                badge.style.background = '#222';
-                badge.style.color = '#888';
-            }
-        }
-
-        const pairBtn = document.getElementById('pairJoyconBtn');
-        const pairTxt = document.getElementById('pairJoyconBtnText');
-        const pairSub = document.getElementById('pairJoyconBtnSub');
-        const drawerPairBtn = document.getElementById('drawerPairJoyconBtn');
-        const pairingInfo = pkData.pairing;
-
-        if (pairingInfo && pairingInfo.in_progress) {
-            if (pairTxt) pairTxt.innerText = '⌛ PAIRING...';
-            if (pairSub) pairSub.innerText = pairingInfo.status;
-            if (drawerPairBtn) drawerPairBtn.innerText = 'PAIRING...';
-            if (badge) {
-                badge.innerText = `⌛ ${pairingInfo.status}`;
-                badge.style.background = 'rgba(0,153,255,0.2)';
-                badge.style.color = '#00e5ff';
-            }
-        } else {
-            if (pairTxt && pairTxt.innerText !== '⌛ PAIRING...') {
-                if (isPokeballConnected) {
-                    pairTxt.innerText = '🎮 RE-PAIR JOY-CON';
-                    if (pairSub) pairSub.innerText = '(CONNECTED)';
-                    if (drawerPairBtn) drawerPairBtn.innerText = 'RE-PAIR';
-                } else {
-                    pairTxt.innerText = '🎮 PAIR JOY-CON';
-                    if (pairSub) pairSub.innerText = '(HOLD RAIL SYNC)';
-                    if (drawerPairBtn) drawerPairBtn.innerText = 'PAIR';
-                }
-            }
-        }
-
-        if (drawerPbBadge) {
-            if (isPokeballConnected) {
-                drawerPbBadge.innerText = '🟢 CONNECTED';
-                drawerPbBadge.style.color = '#00ff66';
-            } else if (isPokeballRunning) {
-                drawerPbBadge.innerText = '🔴 SEARCHING';
-                drawerPbBadge.style.color = '#ff3344';
-            } else {
-                drawerPbBadge.innerText = '⚪ DISCONNECTED';
-                drawerPbBadge.style.color = '#888';
-            }
-        }
-
-        if (dir && activeTelem) dir.innerText = (activeTelem.x_direction ? activeTelem.x_direction.toUpperCase() : '--');
-        if (drawerPbDir && activeTelem) drawerPbDir.innerText = (activeTelem.x_direction ? activeTelem.x_direction.toUpperCase() : '--');
-
-        if (joy && activeTelem) {
-            if (activeTelem.norm_x !== undefined && activeTelem.norm_y !== undefined) {
-                joy.innerText = `X: ${activeTelem.norm_x.toFixed(2)}, Y: ${activeTelem.norm_y.toFixed(2)}`;
-            } else {
-                joy.innerText = '--';
-            }
-        }
-        if (drawerPbJoy && activeTelem) {
-            if (activeTelem.norm_x !== undefined && activeTelem.norm_y !== undefined) {
-                drawerPbJoy.innerText = `(${activeTelem.norm_x.toFixed(2)}, ${activeTelem.norm_y.toFixed(2)})`;
-            } else {
-                drawerPbJoy.innerText = '--';
-            }
-        }
-
-        if (rawHex && activeTelem) rawHex.innerText = activeTelem.raw_hex || '--';
-        if (pkt && activeTelem) pkt.innerText = (activeTelem.packet_count !== undefined && activeTelem.packet_count !== null) ? activeTelem.packet_count : '--';
-        if (drawerPbPkts && activeTelem) drawerPbPkts.innerText = (activeTelem.packet_count !== undefined && activeTelem.packet_count !== null) ? activeTelem.packet_count : '--';
-        
-        if (btnA && activeTelem) {
-            const isTopActive = activeTelem.button_top || activeTelem.button_a;
-            btnA.style.background = isTopActive ? '#ff3344' : '#222';
-            btnA.style.color = isTopActive ? '#fff' : '#666';
-        }
-        if (btnB && activeTelem) {
-            const isStickActive = activeTelem.button_stick || activeTelem.button_b;
-            btnB.style.background = isStickActive ? '#00ff66' : '#222';
-            btnB.style.color = isStickActive ? '#000' : '#666';
-        }
-    }
 
     // Parse Clack Pose / Joy-Con Shake Telemetry
     const cpData = data.clack_pose || {};
@@ -2295,13 +2139,12 @@ export function openMoveInspector(channel, block) {
                     <div style="display: flex; justify-content: space-between; font-size: 10px; color: #ccc;">
                         <span>POSITION:</span><strong id="inspS8Val" style="color: #00e5ff;">${pos}</strong>
                     </div>
-                    <input type="range" id="inspS8Slider" min="3" max="4800" step="50" value="${pos}">
+                    <input type="range" id="inspS8Slider" min="${gantryLimits.min}" max="${gantryLimits.max}" step="50" value="${pos}">
                 </div>
                 <div style="display: flex; gap: 2px;">
-                    <button class="btn-action insp-s8-preset" data-pos="1100" style="padding: 2px 4px; font-size: 8.5px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">Right</button>
-                    <button class="btn-action insp-s8-preset" data-pos="2400" style="padding: 2px 4px; font-size: 8.5px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">Center</button>
-                    <button class="btn-action insp-s8-preset" data-pos="3700" style="padding: 2px 4px; font-size: 8.5px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">Left</button>
-                    <button class="btn-action insp-s8-preset" data-pos="4350" style="padding: 2px 4px; font-size: 8.5px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">Drop</button>
+                    <button class="btn-action insp-s8-preset" data-pos="${gantryLimits.min}" style="padding: 2px 4px; font-size: 8.5px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">Min</button>
+                    <button class="btn-action insp-s8-preset" data-pos="${gantryLimits.center}" style="padding: 2px 4px; font-size: 8.5px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">Center</button>
+                    <button class="btn-action insp-s8-preset" data-pos="${gantryLimits.max}" style="padding: 2px 4px; font-size: 8.5px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">Max</button>
                 </div>
             </div>
         `;

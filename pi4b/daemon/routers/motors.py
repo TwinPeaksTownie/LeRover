@@ -12,7 +12,8 @@ class DriveCommand(BaseModel):
 class ServoCommand(BaseModel):
     app_name: str
     servo_id: int
-    target: float
+    target: Optional[float] = None
+    ticks: Optional[int] = None
 
 class SpeedCommand(BaseModel):
     app_name: str
@@ -43,10 +44,20 @@ async def set_servo(cmd: ServoCommand, request: Request):
     if not app_manager.has_control(cmd.app_name):
         raise HTTPException(status_code=403, detail="App does not have control lock")
         
-    success = backend.set_servo_target(cmd.servo_id, cmd.target)
+    target_norm = cmd.target
+    if cmd.ticks is not None:
+        motor_name = backend.motor_id_to_name[cmd.servo_id]
+        rmin = backend.follower_config[motor_name]["range_min"]
+        rmax = backend.follower_config[motor_name]["range_max"]
+        target_norm = max(0.0, min(100.0, ((cmd.ticks - rmin) / float(rmax - rmin)) * 100.0))
+
+    if target_norm is None:
+        raise HTTPException(status_code=400, detail="Missing target or ticks")
+
+    success = backend.set_servo_target(cmd.servo_id, target_norm)
     if not success:
         raise HTTPException(status_code=500, detail="Failed to set servo target")
-    return {"status": "ok"}
+    return {"status": "ok", "normalized": target_norm}
 
 class MultiServoCommand(BaseModel):
     app_name: str
@@ -118,6 +129,20 @@ async def get_telemetry(request: Request):
 async def legacy_status(request: Request):
     # Backward compatibility alias for cached UI clients
     return await get_telemetry(request)
+
+@router.get("/limits")
+async def get_motor_limits(request: Request):
+    backend = request.app.state.backend
+    gantry_cfg = backend.follower_config["gantry_8"]
+    rmin = int(gantry_cfg["range_min"])
+    rmax = int(gantry_cfg["range_max"])
+    return {
+        "gantry_8": {
+            "min": rmin,
+            "max": rmax,
+            "center": (rmin + rmax) // 2
+        }
+    }
 
 @router.get("/debug")
 async def debug_source():

@@ -470,29 +470,29 @@ class BeatBanditApp(BaseApp):
             "gripper": float(stand["gripper"]),
         }
 
-        # Dynamic Calibration: Servos 7 and 8 computed from calibration_aux.json bounds
-        calib_aux_file = Path(__file__).resolve().parent.parent.parent / "calibration_aux.json"
-        if not calib_aux_file.exists():
-            calib_aux_file = Path.home() / "so101" / "calibration_aux.json"
-        if not calib_aux_file.exists():
-            raise FileNotFoundError(f"Fail-Fast Error: 'calibration_aux.json' not found at {calib_aux_file}")
-        with open(calib_aux_file, "r", encoding="utf-8") as f:
-            calib_aux = json.load(f)
+        # Dynamic Calibration: Servos 7 and 8 computed from canonical follower.json bounds
+        follower_file = Path(__file__).resolve().parent.parent.parent / "config" / "follower.json"
+        if not follower_file.exists():
+            follower_file = Path.home() / "so101" / "config" / "follower.json"
+        if not follower_file.exists():
+            raise FileNotFoundError(f"Fail-Fast Error: 'follower.json' not found at {follower_file}")
+        with open(follower_file, "r", encoding="utf-8") as f:
+            follower_cfg = json.load(f)
 
-        if "7" not in calib_aux or "min_ticks" not in calib_aux["7"] or "max_ticks" not in calib_aux["7"] or "center_ticks" not in calib_aux["7"]:
-            raise KeyError("Fail-Fast Error: Servo 7 calibration parameters missing in calibration_aux.json")
-        min_7 = float(calib_aux["7"]["min_ticks"])
-        max_7 = float(calib_aux["7"]["max_ticks"])
-        center_7 = float(calib_aux["7"]["center_ticks"])
+        if "aux_7" not in follower_cfg or "range_min" not in follower_cfg["aux_7"] or "range_max" not in follower_cfg["aux_7"]:
+            raise KeyError("Fail-Fast Error: Servo 7 calibration parameters missing in follower.json")
+        min_7 = float(follower_cfg["aux_7"]["range_min"])
+        max_7 = float(follower_cfg["aux_7"]["range_max"])
+        center_7 = (min_7 + max_7) / 2.0
         if max_7 <= min_7:
             raise ValueError(f"Fail-Fast Error: Invalid Servo 7 calibration bounds: min={min_7}, max={max_7}")
         s7_neutral_rom = round(((center_7 - min_7) / (max_7 - min_7)) * 100.0, 2)
 
-        if "8" not in calib_aux or "min_ticks" not in calib_aux["8"] or "max_ticks" not in calib_aux["8"] or "center_ticks" not in calib_aux["8"]:
-            raise KeyError("Fail-Fast Error: Servo 8 calibration parameters missing in calibration_aux.json")
-        min_8 = float(calib_aux["8"]["min_ticks"])
-        max_8 = float(calib_aux["8"]["max_ticks"])
-        center_8 = float(calib_aux["8"]["center_ticks"])
+        if "gantry_8" not in follower_cfg or "range_min" not in follower_cfg["gantry_8"] or "range_max" not in follower_cfg["gantry_8"]:
+            raise KeyError("Fail-Fast Error: Servo 8 calibration parameters missing in follower.json")
+        min_8 = float(follower_cfg["gantry_8"]["range_min"])
+        max_8 = float(follower_cfg["gantry_8"]["range_max"])
+        center_8 = (min_8 + max_8) / 2.0
         if max_8 <= min_8:
             raise ValueError(f"Fail-Fast Error: Invalid Servo 8 calibration bounds: min={min_8}, max={max_8}")
         s8_neutral_rom = round(((center_8 - min_8) / (max_8 - min_8)) * 100.0, 2)
@@ -559,19 +559,19 @@ class BeatBanditApp(BaseApp):
             raise KeyError("Fail-Fast Error: 'head_tilt_s5.center_rom' missing in choreography probabilities")
         neutral_s5_center = float(probs["head_tilt_s5"]["center_rom"])
 
-        # Dynamically load Auxiliary Servo 8 Calibration from calibration_aux.json
-        calib_aux_file = Path(__file__).resolve().parent.parent.parent / "calibration_aux.json"
-        if not calib_aux_file.exists():
-            calib_aux_file = Path.home() / "so101" / "calibration_aux.json"
-        if not calib_aux_file.exists():
-            raise FileNotFoundError("Fail-Fast Error: 'calibration_aux.json' not found on system")
-        with open(calib_aux_file, "r", encoding="utf-8") as f:
-            calib_aux = json.load(f)
-        if "8" not in calib_aux or "min_ticks" not in calib_aux["8"] or "max_ticks" not in calib_aux["8"] or "center_ticks" not in calib_aux["8"]:
-            raise KeyError("Fail-Fast Error: Servo 8 calibration parameters missing in calibration_aux.json")
-        min_8 = float(calib_aux["8"]["min_ticks"])
-        max_8 = float(calib_aux["8"]["max_ticks"])
-        center_8 = float(calib_aux["8"]["center_ticks"])
+        # Dynamically load Auxiliary Servo 8 Calibration from canonical follower.json
+        follower_file = Path(__file__).resolve().parent.parent.parent / "config" / "follower.json"
+        if not follower_file.exists():
+            follower_file = Path.home() / "so101" / "config" / "follower.json"
+        if not follower_file.exists():
+            raise FileNotFoundError("Fail-Fast Error: 'follower.json' not found on system")
+        with open(follower_file, "r", encoding="utf-8") as f:
+            follower_cfg = json.load(f)
+        if "gantry_8" not in follower_cfg or "range_min" not in follower_cfg["gantry_8"] or "range_max" not in follower_cfg["gantry_8"]:
+            raise KeyError("Fail-Fast Error: Servo 8 calibration parameters missing in follower.json")
+        min_8 = float(follower_cfg["gantry_8"]["range_min"])
+        max_8 = float(follower_cfg["gantry_8"]["range_max"])
+        center_8 = (min_8 + max_8) / 2.0
         neutral_s8_center = round(((center_8 - min_8) / (max_8 - min_8)) * 100.0, 2)
 
         isolated_tracks: Dict[str, List[Dict[str, Any]]] = {
