@@ -20,85 +20,19 @@ def main():
     print("Connecting to Pi...")
     client = get_ssh_client()
     
-    print("Fixing backend.service path...")
-    backend_service = """[Unit]
-Description=Overlander 4 Hardware Daemon
-After=network.target
-
-[Service]
-Type=simple
-User=carson
-WorkingDirectory=/home/carson/refactored_rover
-ExecStart=/usr/bin/python3 -m pi4b.daemon.main
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-"""
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    services_dir = os.path.join(repo_root, "systemd_services", "systemd")
     
-    joycon_service = """[Unit]
-Description=JoyCon ZMQ Service
-After=network.target bluetooth.target
-
-[Service]
-Type=simple
-User=root
-WorkingDirectory=/home/carson/refactored_rover
-ExecStart=/usr/bin/python3 pi4b/services/joycon_service/main.py
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-"""
-
-    app_manager_service = """[Unit]
-Description=App Manager ZMQ Daemon
-After=network.target joycon-service.service
-
-[Service]
-Type=simple
-User=carson
-WorkingDirectory=/home/carson/refactored_rover
-ExecStart=/usr/bin/python3 pi4b/daemon/app_manager.py
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-"""
-
-    vosk_service = """[Unit]
-Description=Resident Vosk Speech Recognition Standby Server
-After=network.target
-
-[Service]
-Type=simple
-User=carson
-WorkingDirectory=/home/carson/vosk_server
-ExecStart=/usr/bin/python3 /home/carson/vosk_server/server.py
-Restart=always
-RestartSec=5
-TimeoutStartSec=300
-Environment=PYTHONUNBUFFERED=1
-
-[Install]
-WantedBy=multi-user.target
-"""
-
-    # Upload services
+    print(f"Deploying systemd service files from {services_dir}...")
     sftp = client.open_sftp()
     
-    with sftp.file('/tmp/backend.service', 'w') as f:
-        f.write(backend_service)
-    with sftp.file('/tmp/joycon-service.service', 'w') as f:
-        f.write(joycon_service)
-    with sftp.file('/tmp/app-manager.service', 'w') as f:
-        f.write(app_manager_service)
-    with sftp.file('/tmp/vosk-server.service', 'w') as f:
-        f.write(vosk_service)
-        
+    for fname in sorted(os.listdir(services_dir)):
+        if fname.endswith(".service"):
+            local_path = os.path.join(services_dir, fname)
+            remote_tmp = f"/tmp/{fname}"
+            print(f"  Uploading {fname} -> {remote_tmp}")
+            sftp.put(local_path, remote_tmp)
+            
     sftp.close()
     
     # Apply services
@@ -109,12 +43,17 @@ WantedBy=multi-user.target
     run_remote(client, "sudo systemctl stop aux_servo_interface.service touch_ui.service || true")
     run_remote(client, "sudo systemctl disable aux_servo_interface.service touch_ui.service || true")
     
-    # Enable and start new services
-    run_remote(client, "sudo systemctl enable joycon-service.service app-manager.service backend.service vosk-server.service")
-    run_remote(client, "sudo systemctl restart joycon-service.service app-manager.service backend.service vosk-server.service")
+    # Primary services to enable & ensure active
+    primary_services = [
+        "backend.service",
+        "joycon-service.service",
+        "touchscreen.service",
+        "vosk-server.service"
+    ]
+    run_remote(client, f"sudo systemctl enable {' '.join(primary_services)}")
+    run_remote(client, f"sudo systemctl restart {' '.join(primary_services)}")
     
-    print("Rebooting Pi as requested...")
-    run_remote(client, "sudo reboot")
+    print("All systemd services deployed and restarted successfully.")
     client.close()
     
 if __name__ == "__main__":
