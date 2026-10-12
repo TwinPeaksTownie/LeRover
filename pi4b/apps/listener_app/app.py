@@ -1,44 +1,52 @@
 #!/usr/bin/env python3
-"""apps/listener_app/app.py - Lean Voice Listener Coordinator for SO-101.
+"""apps/listener_app/app.py - Lean Push-to-Talk Voice Assistant for Rover.
 
-Coordinates the push-to-talk voice interface:
-  IDLE -> Button B Tap -> AudioStreamClient & VAD -> VoskStreamingSession -> ActionDispatcher
-Strict Open-Vocabulary Mode: Zero grammar compilation constraints.
-Strict Fail-Fast schema compliance: Zero .get(k, default) fallbacks.
+Coordinates push-to-talk voice interface:
+  IDLE -> Button B Tap -> Wake Chime -> AudioStreamClient & VAD -> Vosk ASR -> Commit Chime -> ActionDispatcher
+
+Strict Fail-Fast schema compliance.
+Zero unrequested slop (no D-pad scrolling, no YouTube downloading, no candidate track selection).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
+import signal
 import sys
 import threading
 import time
+import urllib.request
+import urllib.error
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any
+
+import zmq
 
 APP_DIR = Path(__file__).resolve().parent
-WORKSPACE_ROOT = APP_DIR.parent.parent
-PI4B_DIR = WORKSPACE_ROOT / "pi4b"
-CONFIG_DIR = WORKSPACE_ROOT / "config"
-
-for p in [WORKSPACE_ROOT, PI4B_DIR, CONFIG_DIR]:
-    ps = str(p)
-    if ps not in sys.path:
-        sys.path.insert(0, ps)
-
-from app_manager import BaseApp, AppMetadata
-from robot_backend import RobotBackend
-import audio_resolver
-
-from apps.listener_app.intent_parser import parse_intent
-from apps.listener_app.song_pipeline import load_dance_presets, load_calibration_limits
-from apps.listener_app.audio_client import AudioStreamClient, VoiceActivityDetector
-from apps.listener_app.vosk_client import VoskClient
-from apps.listener_app.dispatcher import ActionDispatcher
-
 CONFIG_PATH = APP_DIR / "config.json"
+
+try:
+    from apps.listener_app.intent_parser import parse_intent
+    from apps.listener_app.audio_client import AudioStreamClient, VoiceActivityDetector
+    from apps.listener_app.vosk_client import VoskClient
+    from apps.listener_app.dispatcher import ActionDispatcher
+except ImportError:
+    try:
+        from pi4b.apps.listener_app.intent_parser import parse_intent
+        from pi4b.apps.listener_app.audio_client import AudioStreamClient, VoiceActivityDetector
+        from pi4b.apps.listener_app.vosk_client import VoskClient
+        from pi4b.apps.listener_app.dispatcher import ActionDispatcher
+    except ImportError:
+        from intent_parser import parse_intent
+        from audio_client import AudioStreamClient, VoiceActivityDetector
+        from vosk_client import VoskClient
+        from dispatcher import ActionDispatcher
+
+APP_NAME = "listener_app"
 logger = logging.getLogger("so101.app.listener_app")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 
 
 def load_listener_config() -> Dict[str, Any]:
@@ -50,358 +58,263 @@ def load_listener_config() -> Dict[str, Any]:
 
     _ = cfg["name"]
     _ = cfg["title"]
-    _ = cfg["description"]
-    _ = cfg["version"]
-    _ = cfg["icon"]
-    _ = cfg["tags"]
-    _ = float(cfg["watchdog"]["retry_backoff_sec"])
-    _ = int(cfg["watchdog"]["max_consecutive_resets"])
-    _ = bool(cfg["execution"]["single_turn"])
-    max_retries = int(cfg["execution"]["max_retries"])
-    if max_retries < 0:
-        raise ValueError("max_retries cannot be negative")
-    _ = int(cfg["hotword"]["chunk_samples"])
-    _ = int(cfg["hotword"]["sample_rate"])
-    _ = float(cfg["hotword"]["energy_multiplier"])
-    _ = cfg["asr"]["engine"]
-    _ = str(cfg["asr"]["server_url"])
-    _ = str(cfg["asr"]["health_url"])
-    _ = float(cfg["asr"]["timeout_sec"])
-    drain_sec = float(cfg["asr"]["drain_timeout_sec"])
-    if drain_sec <= 0:
-        raise ValueError("drain_timeout_sec must be positive")
-    _ = bool(cfg["asr"]["use_dynamic_grammar"])
-    settle_sec = float(cfg["vad"]["settle_delay_sec"])
-    if settle_sec <= 0:
-        raise ValueError("settle_delay_sec must be positive")
-    post_settle_sec = float(cfg["vad"]["post_chime_settle_sec"])
-    if post_settle_sec <= 0:
-        raise ValueError("post_chime_settle_sec must be positive")
-    _ = float(cfg["vad"]["silence_timeout_sec"])
-    post_speech_silence_sec = float(cfg["vad"]["post_speech_silence_sec"])
-    if post_speech_silence_sec <= 0:
-        raise ValueError("post_speech_silence_sec must be positive")
-    acoustic_decay_pad_sec = float(cfg["vad"]["acoustic_decay_pad_sec"])
-    if acoustic_decay_pad_sec < 0:
-        raise ValueError("acoustic_decay_pad_sec cannot be negative")
-    flush_bytes = int(cfg["vad"]["stream_flush_bytes"])
-    if flush_bytes <= 0:
-        raise ValueError("stream_flush_bytes must be positive")
-    _ = float(cfg["vad"]["max_record_sec"])
-    _ = float(cfg["vad"]["min_record_sec"])
-    _ = int(cfg["vad"]["energy_threshold"])
-    sustain_energy = int(cfg["vad"]["sustain_energy_threshold"])
-    if sustain_energy <= 0:
-        raise ValueError("sustain_energy_threshold must be positive")
-    min_chunks = int(cfg["vad"]["min_utterance_chunks"])
-    if min_chunks <= 0:
-        raise ValueError("min_utterance_chunks must be positive")
-    pre_roll = int(cfg["vad"]["pre_roll_chunks"])
-    if pre_roll <= 0:
-        raise ValueError("pre_roll_chunks must be positive")
-    fuzzy_thresh = float(cfg["vad"]["fuzzy_match_threshold"])
-    if fuzzy_thresh <= 0.0 or fuzzy_thresh > 1.0:
-        raise ValueError("fuzzy_match_threshold must be between 0.0 and 1.0")
-    _ = cfg["chimes"]["app_start"]
     _ = cfg["chimes"]["wake"]
     _ = cfg["chimes"]["commit"]
     _ = cfg["chimes"]["error"]
-    _ = cfg["chimes"]["lost_life"]
-    _ = cfg["chimes"]["cancel"]
-    _ = cfg["chimes"]["exit"]
-    _ = cfg["chimes"]["play_dead"]
-    _ = str(cfg["feedback"]["unmatched_action"])
-    _ = str(cfg["feedback"]["idle_action"])
-    _ = str(cfg["feedback"]["idle_transcript"])
-    _ = int(cfg["network"]["pi4b_port"])
-    _ = int(cfg["network"]["mac_port"])
-    _ = int(cfg["network"]["vosk_server_port"])
-    _ = int(cfg["network"]["vosk_websocket_port"])
-    _ = float(cfg["motion"]["interpolation_duration_sec"])
-    _ = int(cfg["motion"]["interpolation_steps"])
-    _ = str(cfg["motion"]["dead_posture"])
-    for alias_k, alias_v in cfg["posture_aliases"].items():
-        _ = str(alias_k)
-        _ = str(alias_v)
+    _ = cfg["network"]["pi4b_port"]
+    _ = cfg["network"]["vosk_websocket_port"]
     return cfg
 
 
-_CONFIG = load_listener_config()
+class ListenerApp:
+    """Standalone Push-to-Talk Voice Assistant."""
 
-
-class ListenerApp(BaseApp):
-    """Thin coordinator for push-to-talk voice commands and application routing."""
-
-    metadata = AppMetadata(
-        name=_CONFIG["name"],
-        title=_CONFIG["title"],
-        description=_CONFIG["description"],
-        version=_CONFIG["version"],
-        icon=_CONFIG["icon"],
-        tags=list(_CONFIG["tags"]),
-    )
-
-    def __init__(self, running_on_pi: bool = True, caller_app: Optional[str] = None) -> None:
+    def __init__(self) -> None:
         self.config = load_listener_config()
-        self.metadata = AppMetadata(
-            name=self.config["name"],
-            title=self.config["title"],
-            description=self.config["description"],
-            version=self.config["version"],
-            icon=self.config["icon"],
-            tags=list(self.config["tags"]),
-        )
-        super().__init__(running_on_pi=running_on_pi)
-        self.running_on_pi = running_on_pi
-        self.caller_app = caller_app
-        self.single_turn = bool(self.config["execution"]["single_turn"])
+        self.api_port = int(self.config["network"]["pi4b_port"])
+        self.api_base = f"http://127.0.0.1:{self.api_port}/api"
 
         # Modular Subsystems
         self.audio_client = AudioStreamClient(self.config)
         self.vad = VoiceActivityDetector(self.config)
         self.vosk_client = VoskClient(self.config)
-        self.dispatcher = ActionDispatcher(self.config, lambda c, **kw: self._play_chime(c, **kw))
+        self.dispatcher = ActionDispatcher(self.config, self._play_chime)
 
-        # Synchronization & State
+        # State
         self.state: str = "IDLE"
         self.transcript: str = str(self.config["feedback"]["idle_transcript"])
-        self.action_taken: str = str(self.config["feedback"]["idle_action"])
+        self.action_taken: str = "Press Button B to speak"
         self.error: Optional[str] = None
 
+        self.running = False
+        self.stop_event = threading.Event()
         self.start_listen_event = threading.Event()
         self.abort_listen_event = threading.Event()
-        self._selection_lock = threading.Lock()
 
-        # Runtime Motor Limits & Presets
-        self.calib_limits: Dict[int, Dict[str, int]] = {}
-        self.dance_presets: Dict[str, Any] = {}
+        # Joy-Con ZMQ Subscriber
+        self.zmq_context = zmq.Context()
+        self.sub_socket = self.zmq_context.socket(zmq.SUB)
+        self.sub_socket.connect("tcp://127.0.0.1:5556")
+        self.sub_socket.setsockopt_string(zmq.SUBSCRIBE, "")
 
-    @property
-    def search_results(self) -> List[Dict[str, Any]]:
-        return self.dispatcher.search_results
+        self.prev_btn_b = True  # Assume pressed on startup until proven released
+        self.release_guarded = False  # Armed only after seeing explicit release
+        self.last_trigger_time = 0.0
+        self.debounce_sec = float(self.config.get("execution", {}).get("btn_debounce_sec", 0.25))
+        self.last_lock_refresh = 0.0
 
-    @search_results.setter
-    def search_results(self, val: List[Dict[str, Any]]) -> None:
-        self.dispatcher.search_results = val
+    def _post(self, endpoint: str, data: dict, timeout: float = 0.5) -> None:
+        def _send():
+            try:
+                payload = json.dumps(data).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{self.api_base}{endpoint}",
+                    data=payload,
+                    headers={"Content-Type": "application/json"}
+                )
+                with urllib.request.urlopen(req, timeout=timeout):
+                    pass
+            except Exception as e:
+                logger.debug("POST %s failed: %s", endpoint, e)
 
-    @property
-    def selected_index(self) -> int:
-        return self.dispatcher.selected_index
+        threading.Thread(target=_send, daemon=True).start()
 
-    @selected_index.setter
-    def selected_index(self, val: int) -> None:
-        self.dispatcher.selected_index = val
+    def _play_chime(self, chime_key: str) -> None:
+        event_name = str(self.config["chimes"].get(chime_key, chime_key))
+        logger.info("Playing chime '%s' (event: '%s')", chime_key, event_name)
+        self._post("/play_sound", {"event": event_name})
 
-    @property
-    def search_query(self) -> str:
-        return self.dispatcher.search_query
+    def request_lock(self) -> None:
+        self._post("/apps/lock", {"app_name": APP_NAME, "priority": 10})
 
-    @search_query.setter
-    def search_query(self, val: str) -> None:
-        self.dispatcher.search_query = val
-
-    @property
-    def last_analyzed_track(self) -> Optional[Dict[str, Any]]:
-        return self.dispatcher.last_analyzed_track
-
-    @last_analyzed_track.setter
-    def last_analyzed_track(self, val: Optional[Dict[str, Any]]) -> None:
-        self.dispatcher.last_analyzed_track = val
-
-    def _play_chime(self, chime_key: str) -> float:
-        event_name = str(self.config["chimes"][chime_key])
+    def release_lock(self) -> None:
         try:
-            return audio_resolver.dispatch_audio_event(event_name)
+            payload = json.dumps({"app_name": APP_NAME, "priority": 10}).encode("utf-8")
+            req = urllib.request.Request(
+                f"{self.api_base}/apps/release",
+                data=payload,
+                headers={"Content-Type": "application/json"}
+            )
+            with urllib.request.urlopen(req, timeout=0.5):
+                pass
         except Exception as e:
-            logger.warning("Failed to dispatch audio chime '%s': %s", event_name, e)
-            return 0.0
+            logger.debug("Lock release error: %s", e)
 
-    def _get_pi4b_url(self) -> str:
-        return self.audio_client._get_base_url()
+    def _process_joycon_report(self, state: dict) -> None:
+        btns = state.get("buttons", {})
+        btn_b = bool(btns.get("b", False) or btns.get("B", False))
+        now = time.time()
 
-    def _get_vosk_urls(self) -> tuple[str, str, str]:
-        return self.vosk_client.health_url, self.vosk_client.ws_url, self.vosk_client.recognize_url
+        # Arm trigger only after seeing an explicit release (release guard)
+        if not btn_b:
+            self.release_guarded = True
 
-    def _execute_posture(self, backend: RobotBackend, action: str) -> None:
-        self.dispatcher.execute_posture(backend, action, app=self)
+        # Rising edge trigger with release guard, debounce cooldown, and IDLE state check
+        if self.release_guarded and self.state == "IDLE":
+            if btn_b and not self.prev_btn_b and (now - self.last_trigger_time > self.debounce_sec):
+                logger.info("🔘 Joy-Con Button B pressed! Triggering Push-to-Talk...")
+                self.last_trigger_time = now
+                self.release_guarded = False  # Require release after this press
+                self.start_listen_event.set()
 
-    def select_track(self, index: int) -> Dict[str, Any]:
-        return self.dispatcher.select_track(index, app=self)
+        self.prev_btn_b = btn_b
 
-    def navigate_selection(self, step: int) -> int:
-        return self.dispatcher.navigate_selection(step, app=self)
+    def _zmq_listener_loop(self) -> None:
+        """Background listener draining Joy-Con ZMQ state."""
+        while not self.stop_event.is_set():
+            try:
+                msg = self.sub_socket.recv_json(flags=zmq.NOBLOCK)
+                if msg.get("endpoint") == "/joycon/state":
+                    self._process_joycon_report(msg.get("payload", {}))
+            except zmq.Again:
+                time.sleep(0.01)
+            except Exception as e:
+                if not self.stop_event.is_set():
+                    logger.debug("ZMQ read error: %s", e)
+                    time.sleep(0.05)
 
-    def cancel_selection(self) -> None:
-        self.dispatcher.cancel_selection(app=self)
-
-    def trigger_analysis(self, index: Optional[int] = None) -> Dict[str, Any]:
-        return self.dispatcher.trigger_analysis(index, app=self)
-
-    def get_status(self) -> Dict[str, Any]:
-        with self._selection_lock:
-            return {
-                "name": self.name,
-                "state": self.state,
-                "transcript": self.transcript,
-                "action_taken": self.action_taken,
-                "query": self.search_query,
-                "search_query": self.search_query,
-                "search_results": list(self.search_results),
-                "selected_index": self.selected_index,
-                "last_analyzed_track": self.last_analyzed_track,
-                "error": self.error,
-            }
-
-    def setup(self, backend: RobotBackend) -> None:
-        logger.info("Initializing ListenerApp dependencies...")
-        self.calib_limits = load_calibration_limits(backend=backend)
-        self.dance_presets = load_dance_presets()
-        if not self.vosk_client.verify_health():
-            logger.warning("Vosk service not ready at startup, continuing in offline standby...")
-
-    def run(self, backend: RobotBackend, stop_event: threading.Event) -> None:
-        logger.info("Starting ListenerApp coordinator loop...")
+    def _execute_voice_turn(self) -> None:
+        """Executes a single push-to-talk speech capture and intent handling turn."""
         max_retries = int(self.config["execution"]["max_retries"])
-        acoustic_pad = float(self.config["vad"]["acoustic_decay_pad_sec"])
-        post_settle = float(self.config["vad"]["post_chime_settle_sec"])
         settle_delay = float(self.config["vad"]["settle_delay_sec"])
 
-        while not stop_event.is_set():
-            with self._selection_lock:
-                self.state = "IDLE"
-            if not self.action_taken or self.action_taken == "Listening for voice command...":
-                self.action_taken = "Press Button B to speak"
-            logger.info("ListenerApp in IDLE. Awaiting Button B single tap...")
+        attempt = 0
+        turn_success = False
 
-            # 1. Await Button B trigger
-            while not stop_event.is_set():
-                if self.start_listen_event.wait(timeout=0.1):
-                    self.start_listen_event.clear()
-                    break
+        while attempt <= max_retries and not self.stop_event.is_set() and not self.abort_listen_event.is_set():
+            self._play_chime("wake")
+            time.sleep(settle_delay)
 
-            if stop_event.is_set():
-                break
+            self.state = "LISTENING"
+            self.action_taken = "Listening for voice command..."
 
-            attempt = 0
-            turn_success = False
-
-            # 2. Managed Speech Capture Loop
-            while attempt <= max_retries and not stop_event.is_set() and not self.abort_listen_event.is_set():
-                chime_kind = "wake"
-                event_name = str(self.config["chimes"][chime_kind])
-                dur = audio_resolver.get_audio_duration_sec(event_name)
-                self._play_chime(chime_kind)
-                if attempt > 0:
-                    self.action_taken = f"Didn't catch that (retry {attempt}/{max_retries}). Speak now..."
-
-                delay_wait = dur + settle_delay
-                logger.info("Awaiting pre-calculated audio delay %.3fs (dur=%.3fs + settle=%.3fs) before mic capture (attempt %d/%d)...",
-                            delay_wait, dur, settle_delay, attempt + 1, max_retries + 1)
-                if stop_event.wait(timeout=delay_wait) or self.abort_listen_event.is_set():
-                    break
-
-                with self._selection_lock:
-                    self.state = "LISTENING"
-                self.action_taken = "Listening for voice command..."
-
-                stream_resp = None
-                try:
-                    stream_resp = self.audio_client.connect_stream()
-                except Exception as sc_err:
-                    logger.error("Failed to connect audio stream: %s", sc_err)
-                    attempt += 1
-                    continue
-
-                session = self.vosk_client.create_session()
-                captured = False
-                try:
-                    session.start()
-                    captured = self.vad.capture_utterance(
-                        stream_resp=stream_resp,
-                        on_chunk=session.send_chunk,
-                        on_speech_start=lambda: setattr(self, "state", "CAPTURING"),
-                        stop_event=stop_event,
-                        abort_event=self.abort_listen_event,
-                    )
-                except Exception as cap_err:
-                    logger.error("Streaming capture error: %s", cap_err)
-                finally:
-                    self.audio_client.close_stream(stream_resp)
-
-                if stop_event.is_set() or self.abort_listen_event.is_set():
-                    session.finish()
-                    break
-
-                if captured:
-                    with self._selection_lock:
-                        self.state = "PROCESSING"
-                    self._play_chime("commit")
-                    transcript = session.finish()
-                    if transcript:
-                        self.transcript = transcript
-                        logger.info("Finalized transcript: '%s'", self.transcript)
-                        intent = parse_intent(transcript)
-                        logger.info("Parsed intent: %s", intent)
-                        handled = self.dispatcher.dispatch(intent, self, backend)
-                        if handled:
-                            turn_success = True
-                            break
-                    else:
-                        logger.warning("Speech captured but transcript was empty (attempt %d/%d).",
-                                       attempt + 1, max_retries + 1)
-                        attempt += 1
-                else:
-                    logger.warning("VAD detected no speech (attempt %d/%d).", attempt + 1, max_retries + 1)
-                    session.finish()
-                    attempt += 1
-
-            # 3. Handle Abort or Failed Turn
-            if self.abort_listen_event.is_set():
-                logger.info("Turn cancelled by user gesture.")
-                self.action_taken = "Voice turn cancelled. Press Button B to speak"
-                self.abort_listen_event.clear()
-                self.start_listen_event.clear()
-                with self._selection_lock:
-                    self.state = "IDLE"
+            stream_resp = None
+            try:
+                stream_resp = self.audio_client.connect_stream(timeout_sec=3.0)
+            except Exception as conn_err:
+                logger.error("Failed to connect to audio stream: %s", conn_err)
+                attempt += 1
                 continue
 
-            if not turn_success and not stop_event.is_set():
-                logger.warning("Voice turn failed. Playing lost-life chime...")
-                self.action_taken = "Voice capture failed. Resetting..."
-                dur = self._play_chime("lost_life")
-                time.sleep(dur + 0.1)
+            session = self.vosk_client.create_session()
+            captured = False
+            try:
+                session.start()
+                captured = self.vad.capture_utterance(
+                    stream_resp=stream_resp,
+                    on_chunk=session.send_chunk,
+                    on_speech_start=lambda: setattr(self, "state", "CAPTURING"),
+                    stop_event=self.stop_event,
+                    abort_event=self.abort_listen_event,
+                )
+            except Exception as cap_err:
+                logger.error("Capture streaming error: %s", cap_err)
+            finally:
+                self.audio_client.close_stream(stream_resp)
 
-            # 4. Handle Track Selection Pause
-            with self._selection_lock:
-                is_selecting = (self.state in ("SELECTING", "ANALYZING"))
-            if is_selecting:
-                while not stop_event.is_set():
-                    with self._selection_lock:
-                        if self.state not in ("SELECTING", "ANALYZING"):
-                            break
-                    if self.abort_listen_event.is_set():
-                        self.cancel_selection()
-                        self.abort_listen_event.clear()
-                        break
-                    time.sleep(0.1)
-                if stop_event.is_set():
-                    break
-
-            if self.single_turn:
-                self.stop()
-                return
-
-            if stop_event.wait(timeout=post_settle):
+            if self.stop_event.is_set() or self.abort_listen_event.is_set():
+                session.finish()
                 break
 
-            with self._selection_lock:
-                self.state = "IDLE"
-            if not self.action_taken.endswith("Press Button B to speak"):
-                self.action_taken = f"{self.action_taken}. Press Button B to speak"
-            self.abort_listen_event.clear()
-            self.start_listen_event.clear()
+            if captured:
+                self.state = "PROCESSING"
+                self._play_chime("commit")
+                transcript = session.finish(drain_timeout_sec=1.5)
+
+                if transcript:
+                    self.transcript = transcript
+                    logger.info("Finalized transcript: '%s'", transcript)
+                    intent = parse_intent(transcript)
+                    logger.info("Parsed intent: %s", intent)
+
+                    handled = self.dispatcher.dispatch(intent, app=self)
+                    if handled:
+                        turn_success = True
+                        break
+                    else:
+                        logger.warning("Intent could not be handled (attempt %d/%d)", attempt + 1, max_retries + 1)
+                        attempt += 1
+                else:
+                    logger.warning("Empty transcript returned from Vosk (attempt %d/%d)", attempt + 1, max_retries + 1)
+                    attempt += 1
+            else:
+                logger.info("No speech detected by VAD (attempt %d/%d)", attempt + 1, max_retries + 1)
+                session.finish()
+                attempt += 1
+
+        if not turn_success and not self.stop_event.is_set() and not self.abort_listen_event.is_set():
+            logger.info("Voice turn unhandled or timed out.")
+            self._play_chime("error")
+            self.action_taken = "No command recognized. Press Button B to speak"
+        elif turn_success:
+            self.action_taken = f"{self.action_taken}. Press Button B to speak"
+
+        self.state = "IDLE"
+        self.abort_listen_event.clear()
+        self.start_listen_event.clear()
+
+    def run(self) -> None:
+        self.running = True
+        logger.info("🎧 ListenerApp started! Initializing services...")
+
+        # Request initial lock
+        self.request_lock()
+        self.last_lock_refresh = time.time()
+
+        # Start ZMQ subscriber background thread
+        zmq_thread = threading.Thread(target=self._zmq_listener_loop, daemon=True)
+        zmq_thread.start()
+
+        # Verify Vosk health
+        if not self.vosk_client.verify_health():
+            logger.warning("Vosk server not ready on ws://127.0.0.1:2700, continuing in standby...")
+        else:
+            logger.info("Vosk ASR server healthy and ready.")
+
+        logger.info("Awaiting Button B single tap to start Push-to-Talk speech capture...")
+
+        while not self.stop_event.is_set():
+            now = time.time()
+            if now - self.last_lock_refresh >= 1.0:
+                self.request_lock()
+                self.last_lock_refresh = now
+
+            if self.start_listen_event.is_set():
+                self.start_listen_event.clear()
+                self._execute_voice_turn()
+
+            time.sleep(0.02)
+
+        self.shutdown()
 
     def stop(self) -> None:
         logger.info("Stopping ListenerApp...")
-        super().stop()
+        self.stop_event.set()
         self.abort_listen_event.set()
+
+    def shutdown(self) -> None:
+        self.stop()
+        self.release_lock()
+        try:
+            self.sub_socket.close()
+            self.zmq_context.term()
+        except Exception:
+            pass
+        logger.info("ListenerApp shutdown complete.")
+
+
+if __name__ == "__main__":
+    app = ListenerApp()
+
+    def sig_handler(sig, frame):
+        logger.info("Caught signal %s. Shutting down cleanly...", sig)
+        app.shutdown()
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, sig_handler)
+    signal.signal(signal.SIGTERM, sig_handler)
+
+    try:
+        app.run()
+    except KeyboardInterrupt:
+        app.shutdown()

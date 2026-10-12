@@ -1,16 +1,26 @@
-# Refactored Rover Implementation Plan
+# Refactored Rover Missing Subsystem Restoration Plan
 
-## 1. Joy-Con App Overhaul (`pi4b/apps/joycon_app/controller.py`)
-- **Debouncing:** Implement strict time-based debouncing for button polling (e.g., require a minimum delta of 0.2s between discrete press registrations).
-- **HID Protocol Parsing:** Explicitly check the HID report ID. Parse byte structures conditionally for Standard Full Mode (`0x30`) and provide a fallback parser for Simple HID Mode (`0x3F`).
-- **Dynamic Calibration:** Assign a button combination (e.g., the `-` button) to trigger a dynamic zero-angle calibration, capturing current stick values as the new center offsets.
-- **Lock Management & Network Dispatch:** 
-  - Stop continuous 60Hz HTTP spam. Only dispatch API requests when the analog stick states change beyond a noise threshold or when specific buttons are pressed.
-  - Hold the daemon's AppManager lock only while active teleoperation (triggers/sticks) is engaged. Release the lock and zero out motors when returning to idle.
+## 1. Consolidate the Daemon (Hardware Lock)
+- **Action**: Merge `i:\refactored_rover\pi4b\daemon\drivetrain_backend.py` and `servo_backend.py` into a unified `backend.py`.
+- **Reason**: The Single Hardware Lock rule dictates that only one file holds `/dev/ttyACM0` and runs the deterministic 50 Hz loop.
+- **Architectural Update**: Ensure `power_manager.py` and `network_resolver.py` are properly decoupled and documented in `architecture.md`.
 
-## 2. API Contract Alignment
-- Rather than bloating the backend daemon with bespoke UI endpoints, we will refactor `pi4b/touchscreen/static/js/api.js` to match the new deterministic REST endpoints exposed by the daemon (e.g., adapting to `/api/apps/` and `/api/motors/`).
+## 2. Port Media & Audio Engine (45KB+)
+- **Action**: Port the deleted audio logic from `i:\aux_servo_interface\pi4b\` (`audio_resolver.py`, `audio_tap_detector.py`, `beat_bandit_audio.py`, `beat_studio.py`) into `i:\refactored_rover`.
+- **Restructuring**:
+  - Implement `pi4b/media/audio_player.py` and `pi4b/media/audio_capture.py` as pure hardware interfaces without application logic.
+  - Refactor `beat_bandit_audio.py` and `beat_studio.py` into isolated application scripts under `pi4b/apps/beat_bandit/` that ingest inputs and send dispatch commands to the daemon strictly via network requests (ZMQ/REST).
 
-## 3. Configuration Hardening
-- Audit `drivetrain_backend.py` and `servo_backend.py`. Ensure all hardware configuration accesses (e.g., bounds, pins, limits) use strict bracket indexing (`config["key"]`).
-- Remove any `.get(key, default)` silent fallbacks for hardware constraints so the daemon crashes immediately (`KeyError`) if the JSON config is malformed or missing.
+## 3. Port Motion Subsystem (70KB+)
+- **Action**: Port `choreography_compiler.py` and `choreography_player.py` from `i:\aux_servo_interface\pi4b\` to `i:\refactored_rover\pi4b\motion\compiler.py` and `player.py`.
+- **Restructuring**: Rewrite `player.py` to decouple it from direct hardware imports. It must calculate goals and send REST/ZMQ trajectories to the 50 Hz loop in `backend.py`.
+
+## 4. Implement Missing Tests
+- **Action**: Actually write the tests that were fabricated in `architecture.md`.
+  - `tests/test_joycon_modes.py`: Verify HID parsing (Standard Full Mode `0x30` vs Simple HID Mode `0x3F`) and time-based debouncing.
+  - `tests/test_audio_isolation.py`: Verify mutual exclusion in the A/V stack lock logic.
+
+## 5. Address Hardware Constraints (Rules 1 & 3)
+- Ensure all logic uses strict bracket indexing (`config["key"]`) instead of `.get()`.
+- Ensure poses/limits are dynamically resolved from `config/*.json` (no hardcoded 2048 ticks).
+- Implement dynamic zero-angle calibration in Joy-Con logic (e.g. via the `-` button).

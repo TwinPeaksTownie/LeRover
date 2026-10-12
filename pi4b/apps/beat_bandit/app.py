@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List
 
 from app_manager import BaseApp, AppMetadata
-from robot_backend import RobotBackend, dispatch_audio_event
+from api_client import DaemonApiClient as RobotBackend, dispatch_audio_event
 
 try:
     from beat_bandit_audio import BeatBanditAudioClient, sanitize_title_and_artist

@@ -1,0 +1,529 @@
+import json
+import logging
+import os
+import threading
+import time
+from typing import Optional, Dict, Any
+
+try:
+    import serial
+except ImportError:
+    serial = None
+
+# Try importing scservo_sdk for Feetech STS3215 servos
+try:
+    import sys
+    sys.path.append("/home/carson/.local/lib/python3.11/site-packages")
+    from scservo_sdk import PortHandler, PacketHandler, GroupSyncWrite
+    SCSERVO_AVAILABLE = True
+except ImportError:
+    PortHandler = Any
+    PacketHandler = Any
+    GroupSyncWrite = Any
+    SCSERVO_AVAILABLE = False
+
+logger = logging.getLogger("backend")
+
+class RobotBackend:
+    """
+    Unified Hardware Daemon that strictly owns the hardware buses and runs the deterministic 50 Hz loop.
+    Enforces the Single Hardware Lock rule.
+    """
+
+    def __init__(self, config_dir: str = "config"):
+        self.config_dir = config_dir
+        self.rover_cfg_path = os.path.join(self.config_dir, "rover_config.json")
+        self.net_cfg_path = os.path.join(self.config_dir, "network_config.json")
+        self.follower_cfg_path = os.path.join(self.config_dir, "follower.json")
+        
+        self.rover_config = self._load_json(self.rover_cfg_path)
+        self.net_config = self._load_json(self.net_cfg_path)
+        self.follower_config = self._load_json(self.follower_cfg_path)
+        
+        # Dynamic motor ID to name mapping from follower.json
+        self.motor_id_to_name: Dict[int, str] = {
+            cfg["id"]: name
+            for name, cfg in self.follower_config.items()
+            if isinstance(cfg, dict) and "id" in cfg
+        }
+        motion_defs = self.follower_config.get("motion_defaults", {})
+        self.default_speed = int(motion_defs.get("default_speed", 2400))
+        self.default_acc = int(motion_defs.get("default_acceleration", 50))
+        self.min_coordinated_speed = int(motion_defs.get("min_coordinated_speed", 150))
+        self.max_coordinated_speed = int(motion_defs.get("max_coordinated_speed", 3400))
+
+        # Hardware ports
+        self.servo_serial_port = self.net_config["hardware"]["serial_port"]
+        self.servo_baudrate = int(self.net_config["hardware"].get("baudrate", 1000000))
+        self.drivetrain_serial_port = self.net_config["hardware"]["rover_serial_port"]
+        self.drivetrain_baudrate = self.net_config["hardware"]["rover_baudrate"]
+
+        # Drivetrain PWM and Control limits
+        self.neutral_pulse_us = int(self.rover_config["pwm"]["neutral_pulse_us"])
+        self.min_pulse_us = int(self.rover_config["pwm"]["min_pulse_us"])
+        self.max_pulse_us = int(self.rover_config["pwm"]["max_pulse_us"])
+        self.max_pulse_offset = int(self.rover_config["pwm"]["max_pulse_offset"])
+        self.max_speed_pct = int(self.rover_config["pwm"]["max_speed_pct"])
+        self.accel_time_sec = float(self.rover_config["control"]["accel_time_sec"])
+        self.decel_time_sec = float(self.rover_config["control"]["decel_time_sec"])
+        self.command_timeout_sec = float(self.rover_config["control"]["command_timeout_sec"])
+        self.steering_trim = float(self.rover_config["control"]["steering_trim"])
+        self.loop_rate_hz = float(self.rover_config["control"]["loop_rate_hz"])
+        
+        # Drivetrain Hardware limits
+        self.assert_dtr = bool(self.rover_config["hardware_interface"]["assert_dtr"])
+        self.assert_rts = bool(self.rover_config["hardware_interface"]["assert_rts"])
+        self.serial_timeout = float(self.rover_config["hardware_interface"]["serial_timeout_sec"])
+        self.write_timeout = float(self.rover_config["hardware_interface"]["write_timeout_sec"])
+        self.max_consecutive_write_failures = int(self.rover_config["hardware_interface"]["max_consecutive_write_failures"])
+        
+        # Drivetrain Safety
+        self.runaway_enabled = bool(self.rover_config["safety"]["runaway_detection_enabled"])
+        self.runaway_timeout_sec = float(self.rover_config["safety"]["runaway_timeout_sec"])
+        self.neutral_deadband_us = int(self.rover_config["safety"]["neutral_deadband_us"])
+        
+        self.max_unchanged_cycles = max(1, int(self.runaway_timeout_sec * self.loop_rate_hz))
+        self.unchanged_pulse_cycles = 0
+        self.runaway_triggered = False
+        
+        self._last_tracked_left = self.neutral_pulse_us
+        self._last_tracked_right = self.neutral_pulse_us
+
+        # Drivetrain State
+        self._target_x: float = 0.0
+        self._target_y: float = 0.0
+        self._last_drive_update: float = 0.0
+        self._current_left_val: float = 0.0
+        self._current_right_val: float = 0.0
+        self.drivetrain_telemetry: Dict[str, Any] = {
+            "mode": "DISCONNECTED",
+            "left_out": self.neutral_pulse_us,
+            "right_out": self.neutral_pulse_us,
+            "runaway_triggered": False
+        }
+
+        # Servo State
+        self.port_handler: Optional[PortHandler] = None
+        self.packet_handler: Optional[PacketHandler] = None
+        self.servo_hardware_active: bool = False
+        self._torque_asserted: bool = False
+        self._last_servo_cmd_time: float = 0.0
+        self._motion_duration: float = 0.25
+        self.servos: Dict[int, Dict[str, Any]] = {
+            i: {
+                "id": i,
+                "normalized": None,
+                "raw": None,
+                "torque": False,
+                "connected": False
+            } for i in range(1, 9)
+        }
+
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._drivetrain_thread: Optional[threading.Thread] = None
+        self._servo_thread: Optional[threading.Thread] = None
+
+    def _load_json(self, path: str) -> dict:
+        if not os.path.exists(path):
+            raise KeyError(f"Missing config file: {path}")
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    def start(self) -> None:
+        self._stop_event.clear()
+        
+        if not (self._drivetrain_thread and self._drivetrain_thread.is_alive()):
+            self._drivetrain_thread = threading.Thread(target=self._drivetrain_loop, daemon=True, name="DrivetrainLoop")
+            self._drivetrain_thread.start()
+            logger.info("Started Drivetrain hardware loop on %s", self.drivetrain_serial_port)
+            
+        if not (self._servo_thread and self._servo_thread.is_alive()):
+            self._servo_thread = threading.Thread(target=self._servo_loop, daemon=True, name="ServoLoop")
+            self._servo_thread.start()
+            logger.info("Started Servo hardware loop on %s", self.servo_serial_port)
+
+    def stop(self) -> None:
+        with self._lock:
+            self._target_x = 0.0
+            self._target_y = 0.0
+            self._last_drive_update = time.time()
+        self._stop_event.set()
+        
+        if self._drivetrain_thread and self._drivetrain_thread.is_alive():
+            self._drivetrain_thread.join(timeout=2.0)
+        if self._servo_thread and self._servo_thread.is_alive():
+            self._servo_thread.join(timeout=2.0)
+            
+        if self.port_handler:
+            try:
+                with self._lock:
+                    if self.packet_handler:
+                        for sid in range(1, 9):
+                            self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 0)
+                    self.port_handler.closePort()
+            except Exception as e:
+                logger.debug("Servo stop error: %s", e)
+            self.port_handler = None
+            self.packet_handler = None
+            self.servo_hardware_active = False
+
+    # =========================================================================
+    # DRIVETRAIN METHODS
+    # =========================================================================
+
+    def emergency_stop(self) -> None:
+        with self._lock:
+            self._target_x = 0.0
+            self._target_y = 0.0
+            self._current_left_val = 0.0
+            self._current_right_val = 0.0
+            self.runaway_triggered = True
+            self.drivetrain_telemetry["runaway_triggered"] = True
+        logger.critical("EMERGENCY STOP on Drivetrain! Clamped to neutral.")
+
+    def reset_runaway(self) -> None:
+        with self._lock:
+            self.runaway_triggered = False
+            self.unchanged_pulse_cycles = 0
+            self._last_tracked_left = self.neutral_pulse_us
+            self._last_tracked_right = self.neutral_pulse_us
+            self.drivetrain_telemetry["runaway_triggered"] = False
+        logger.info("Drivetrain runaway failsafe latch reset.")
+
+    def change_speed_limit(self, delta: int) -> int:
+        with self._lock:
+            self.max_speed_pct = max(10, min(100, self.max_speed_pct + delta))
+            return self.max_speed_pct
+
+    def set_drive(self, x: float, y: float) -> None:
+        x_clamped = max(-1.0, min(1.0, float(x)))
+        y_clamped = max(-1.0, min(1.0, float(y)))
+        with self._lock:
+            self._target_x = x_clamped
+            self._target_y = y_clamped
+            self._last_drive_update = time.time()
+
+    def get_drivetrain_telemetry(self) -> dict:
+        with self._lock:
+            data = dict(self.drivetrain_telemetry)
+            data["target_x"] = self._target_x
+            data["target_y"] = self._target_y
+            data["max_speed_pct"] = self.max_speed_pct
+            return data
+
+    def _drivetrain_loop(self) -> None:
+        ser = None
+        consecutive_write_failures = 0
+        
+        while not self._stop_event.is_set():
+            if ser is None:
+                try:
+                    if serial is None:
+                        raise ImportError("pyserial is not installed")
+                    ser = serial.Serial(
+                        self.drivetrain_serial_port,
+                        self.drivetrain_baudrate,
+                        timeout=self.serial_timeout,
+                        write_timeout=max(1.0, self.write_timeout)
+                    )
+                    ser.dtr = self.assert_dtr
+                    if self.assert_rts:
+                        ser.rts = True
+                    # CRITICAL: Allow USB CDC ACM line state handshake to settle
+                    time.sleep(0.3)
+                    # Drain any stale startup bytes
+                    if hasattr(ser, 'in_waiting') and ser.in_waiting > 0:
+                        _ = ser.read(ser.in_waiting)
+                    consecutive_write_failures = 0
+                    with self._lock:
+                        self.drivetrain_telemetry["mode"] = "CONNECTED"
+                    logger.info("Successfully opened Drivetrain port %s", self.drivetrain_serial_port)
+                except Exception as e:
+                    logger.warning("Failed to open Drivetrain port %s: %s", self.drivetrain_serial_port, e)
+                    with self._lock:
+                        self.drivetrain_telemetry["mode"] = "DISCONNECTED"
+                    time.sleep(1.0)
+                    continue
+
+            loop_start = time.time()
+            now = loop_start
+
+            with self._lock:
+                if (now - self._last_drive_update) > self.command_timeout_sec:
+                    self._target_x = 0.0
+                    self._target_y = 0.0
+                x = self._target_x
+                y = self._target_y
+                trim = self.steering_trim
+                # Dynamically calculate pulse offset from current max_speed_pct
+                active_offset = int((self.max_pulse_us - self.neutral_pulse_us) * (self.max_speed_pct / 100.0))
+
+            throttle = y
+            steering = x + (trim * throttle)
+            target_left = max(-1.0, min(1.0, throttle + steering))
+            target_right = max(-1.0, min(1.0, throttle - steering))
+
+            # Direct 1-to-1 drive output (purged bloatware slew limiter)
+            self._current_left_val = target_left
+            self._current_right_val = target_right
+            
+            left_pulse = self.neutral_pulse_us + int(self._current_left_val * active_offset)
+            right_pulse = self.neutral_pulse_us - int(self._current_right_val * active_offset)
+            
+            left_pulse = max(self.min_pulse_us, min(self.max_pulse_us, left_pulse))
+            right_pulse = max(self.min_pulse_us, min(self.max_pulse_us, right_pulse))
+
+            is_active_non_neutral = (abs(left_pulse - self.neutral_pulse_us) > self.neutral_deadband_us or
+                                     abs(right_pulse - self.neutral_pulse_us) > self.neutral_deadband_us)
+
+            if self.runaway_enabled and is_active_non_neutral:
+                if left_pulse == self._last_tracked_left and right_pulse == self._last_tracked_right:
+                    self.unchanged_pulse_cycles += 1
+                    if self.unchanged_pulse_cycles >= self.max_unchanged_cycles and not self.runaway_triggered:
+                        self.runaway_triggered = True
+                        logger.critical("Runaway detected! Failsafe to neutral.")
+                else:
+                    self._last_tracked_left = left_pulse
+                    self._last_tracked_right = right_pulse
+                    self.unchanged_pulse_cycles = 0
+            else:
+                self._last_tracked_left = left_pulse
+                self._last_tracked_right = right_pulse
+                self.unchanged_pulse_cycles = 0
+
+            if self.runaway_triggered:
+                left_pulse = self.neutral_pulse_us
+                right_pulse = self.neutral_pulse_us
+                self._current_left_val = 0.0
+                self._current_right_val = 0.0
+
+            cmd_str = f"CMD:{left_pulse},{right_pulse},{self.neutral_pulse_us},0\n"
+
+            with self._lock:
+                self.drivetrain_telemetry["left_out"] = left_pulse
+                self.drivetrain_telemetry["right_out"] = right_pulse
+                self.drivetrain_telemetry["runaway_triggered"] = self.runaway_triggered
+
+            if ser and ser.is_open:
+                try:
+                    if hasattr(ser, 'in_waiting') and ser.in_waiting > 0:
+                        _ = ser.read(ser.in_waiting)
+                    ser.write(cmd_str.encode('utf-8'))
+                    consecutive_write_failures = 0
+                except (serial.SerialTimeoutException if serial else TimeoutError, TimeoutError) as te:
+                    logger.debug("Drivetrain serial write timeout (transient): %s", te)
+                except Exception as e:
+                    consecutive_write_failures += 1
+                    logger.warning("Serial write error: %s", e)
+                    if consecutive_write_failures >= self.max_consecutive_write_failures:
+                        logger.error("Too many consecutive write failures (%d). Reconnecting port.", consecutive_write_failures)
+                        try:
+                            ser.close()
+                        except Exception:
+                            pass
+                        ser = None
+
+            elapsed = time.time() - loop_start
+            sleep_time = max(0.005, (1.0 / self.loop_rate_hz) - elapsed)
+            time.sleep(sleep_time)
+
+        if ser and ser.is_open:
+            neutral_cmd = f"CMD:{self.neutral_pulse_us},{self.neutral_pulse_us},{self.neutral_pulse_us},0\n"
+            try:
+                ser.write(neutral_cmd.encode('utf-8'))
+                ser.flush()
+            finally:
+                ser.close()
+
+    # =========================================================================
+    # SERVO METHODS (Native Feetech STS3215 via scservo_sdk)
+    # =========================================================================
+
+    def _make_bus(self):
+        port_handler = PortHandler(self.servo_serial_port)
+        packet_handler = PacketHandler(1)
+        if not port_handler.openPort():
+            raise RuntimeError(f"Failed to open servo serial port: {self.servo_serial_port}")
+        if not port_handler.setBaudRate(self.servo_baudrate):
+            port_handler.closePort()
+            raise RuntimeError(f"Failed to set baudrate {self.servo_baudrate}")
+        return port_handler, packet_handler
+
+    def _servo_loop(self) -> None:
+        if not SCSERVO_AVAILABLE:
+            logger.warning("scservo_sdk not installed, mocking servo backend.")
+            return
+
+        while not self._stop_event.is_set():
+            if not self.servo_hardware_active:
+                try:
+                    self.port_handler, self.packet_handler = self._make_bus()
+                    self.servo_hardware_active = True
+                    logger.info("Servo bus connected on %s at %d baud", self.servo_serial_port, self.servo_baudrate)
+                except Exception as e:
+                    logger.warning("Failed to connect servo bus: %s", e)
+                    time.sleep(2.0)
+                    continue
+
+            try:
+                # If active multi-servo motion is in progress, yield bus completely to trajectory stream
+                if (time.time() - self._last_servo_cmd_time) < self._motion_duration:
+                    time.sleep(0.05)
+                    continue
+
+                for sid in range(1, 9):
+                    if self._stop_event.is_set():
+                        break
+                    # If a motion command arrived mid-loop, abort reading immediately to free the bus
+                    if (time.time() - self._last_servo_cmd_time) < self._motion_duration:
+                        break
+                    with self._lock:
+                        if not self.port_handler or not self.packet_handler:
+                            break
+                        data, res, err = self.packet_handler.readTxRx(self.port_handler, sid, 56, 2)
+                    if res == 0 and len(data) >= 2:
+                        raw_ticks = data[0] | (data[1] << 8)
+                        norm_val = None
+                        sid_name = self.motor_id_to_name.get(sid)
+                        if sid_name and sid_name in self.follower_config:
+                            rmin = self.follower_config[sid_name]["range_min"]
+                            rmax = self.follower_config[sid_name]["range_max"]
+                            norm_val = round(max(0.0, min(100.0, (raw_ticks - rmin) / float(rmax - rmin) * 100.0)), 2)
+
+                        with self._lock:
+                            self.servos[sid]["raw"] = raw_ticks
+                            self.servos[sid]["normalized"] = norm_val
+                            self.servos[sid]["connected"] = True
+            except Exception as e:
+                logger.debug("Servo telemetry read error: %s", e)
+                with self._lock:
+                    if self.port_handler:
+                        try:
+                            self.port_handler.closePort()
+                        except Exception:
+                            pass
+                    self.port_handler = None
+                    self.packet_handler = None
+                    self.servo_hardware_active = False
+
+            time.sleep(0.25)
+
+    def get_servo_telemetry(self) -> dict:
+        with self._lock:
+            return {
+                "active": self.servo_hardware_active,
+                "servos": dict(self.servos)
+            }
+
+    def set_multi_servo_targets(
+        self,
+        targets: dict[Any, float],
+        duration: Optional[float] = None,
+        acc: Optional[int] = None,
+        speed: Optional[int] = None
+    ) -> bool:
+        """Atomically commands all servos via GroupSyncWrite with Feetech hardware acceleration profiling."""
+        if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
+            return False
+
+        with self._lock:
+            self._last_servo_cmd_time = time.time()
+            self._motion_duration = float(duration) if duration and duration > 0.05 else 0.25
+            try:
+                # 1. Ensure torque is asserted once
+                if not self._torque_asserted:
+                    for sid_k in targets.keys():
+                        sid = int(sid_k)
+                        self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1)
+                        self.servos[sid]["torque"] = True
+                    self._torque_asserted = True
+
+                # 2. Build single sync write packet (start address 41 [SMS_STS_ACC], length 7)
+                sync_write = GroupSyncWrite(self.port_handler, self.packet_handler, 41, 7)
+                acc_val = max(1, min(254, int(acc if acc is not None else self.default_acc)))
+
+                for sid_k, norm_val in targets.items():
+                    sid = int(sid_k)
+                    name = self.motor_id_to_name.get(sid)
+                    if not name or name not in self.follower_config:
+                        continue
+                    rmin = self.follower_config[name]["range_min"]
+                    rmax = self.follower_config[name]["range_max"]
+                    raw_tgt = int(rmin + (norm_val / 100.0) * (rmax - rmin))
+                    raw_tgt = max(min(rmin, rmax), min(max(rmin, rmax), raw_tgt))
+
+                    # Calculate coordinated velocity so all joints finish motion simultaneously
+                    cur_raw = self.servos[sid]["raw"]
+                    if duration and duration > 0.05 and cur_raw is not None:
+                        delta = abs(raw_tgt - cur_raw)
+                        s_val = max(self.min_coordinated_speed, min(self.max_coordinated_speed, int(delta / float(duration))))
+                    elif speed is not None:
+                        s_val = max(50, min(self.max_coordinated_speed, int(speed)))
+                    else:
+                        s_val = self.default_speed
+
+                    param_data = [
+                        acc_val & 0xFF,
+                        raw_tgt & 0xFF, (raw_tgt >> 8) & 0xFF,
+                        0, 0,
+                        s_val & 0xFF, (s_val >> 8) & 0xFF
+                    ]
+                    sync_write.addParam(sid, param_data)
+                    self.servos[sid]["normalized"] = norm_val
+                    self.servos[sid]["raw"] = raw_tgt
+
+                res = sync_write.txPacket()
+                return (res == 0)
+            except Exception as e:
+                logger.warning("Error in set_multi_servo_targets: %s", e)
+                return False
+
+    def set_servo_target(self, sid: int, norm_target: float) -> bool:
+        if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
+            return False
+
+        if sid not in self.motor_id_to_name:
+            return False
+        name = self.motor_id_to_name[sid]
+
+        if name not in self.follower_config:
+            return False
+
+        rmin = self.follower_config[name]["range_min"]
+        rmax = self.follower_config[name]["range_max"]
+        raw_target = int(rmin + (norm_target / 100.0) * (rmax - rmin))
+        raw_target = max(min(rmin, rmax), min(max(rmin, rmax), raw_target))
+        speed = self.default_speed
+
+        try:
+            with self._lock:
+                self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1)
+                data_write = [
+                    raw_target & 0xFF, (raw_target >> 8) & 0xFF,
+                    0, 0,
+                    speed & 0xFF, (speed >> 8) & 0xFF
+                ]
+                self.packet_handler.writeTxOnly(self.port_handler, sid, 42, 6, data_write)
+                self.servos[sid]["torque"] = True
+                self.servos[sid]["normalized"] = norm_target
+                self.servos[sid]["raw"] = raw_target
+            return True
+        except Exception as e:
+            logger.warning("Error setting servo %d target: %s", sid, e)
+            return False
+
+    def set_servo_torque(self, sid: int, enable: bool) -> bool:
+        if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
+            return False
+
+        try:
+            with self._lock:
+                self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1 if enable else 0)
+                self.servos[sid]["torque"] = enable
+                if not enable:
+                    self._torque_asserted = False
+            return True
+        except Exception as e:
+            logger.warning("Error setting servo %d torque: %s", sid, e)
+            return False

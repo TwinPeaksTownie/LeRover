@@ -1,72 +1,54 @@
 # Refactored Rover Architecture
 
-This document outlines the target decoupled architecture for the rover. It strictly adheres to the Two-Process Model (Hardware Daemon vs. UI/Apps) and relies on REST/ZMQ for inter-process communication.
+## The Core Philosophy: Two-Process Boundary & Single Hardware Lock
+1. **The Daemon**: `pi4b/daemon/backend.py` is the only file that touches `/dev/ttyACM0` and runs the deterministic 50 Hz loop.
+2. **The Applications**: Any UI, Joy-Con logic, or audio processing (like `beat_bandit`) runs as a separate process and communicates strictly over REST/ZMQ.
+3. **Configuration is Law**: No Python `.get()` fallbacks. All limits are loaded via `config/*.json`.
 
+## Directory Structure
 ```text
-refactored_rover/               # Root Repository
-├── config/                     # UNIVERSAL JSON STORAGE (Single source of truth on disk)
-│   ├── audio_files.json        # Acoustic event-to-WAV mappings
-│   ├── follower.json           # Joint calibration limits 
-│   ├── network_config.json     # Port allocations
-│   └── rover_config.json       # Wheel drive parameters
-│
-├── firmware/                   # MICROCONTROLLER CODE
-│   └── kb2040/                 # CircuitPython/MicroPython logic for the aux board
-│       ├── boot.py
-│       └── code.py
-│
-├── pi4b/                       # FOLLOWER / MASTER CONTROLLER NODE
+├── config/                     # Configuration files (network, hardware limits)
+│   └── network_config.json     # Single source of truth for deployment paths and ports
+├── systemd_services/           # OS MANIFESTS (Previously misleadingly named 'deploy/')
+│   ├── setup_joycond.sh        # Bash script to install joycond dependencies
+│   └── systemd/                # The actual .service templates (MUST be manually copied to /etc/systemd/system)
+│       ├── backend.service     # WorkingDirectory=/home/carson/refactored_rover/pi4b/daemon
+│       ├── touchscreen.service 
+│       └── joycon_app.service
+├── firmware/                   # Firmware code for the rover chassis
+├── tools/                      # Execution tools
+│   ├── deploy_to_pi.py         # The deployment script CLI wrapper
+│   └── pi_utils/               # Modularized utilities for SSH, SFTP, and Systemctl orchestration
+├── tests/                      # Validation Suite
+│   ├── test_app_manager.py
+│   ├── test_audio_isolation.py # Verifies mutual exclusion in the A/V stack
+│   ├── test_drivetrain_math.py
+│   └── test_joycon_modes.py    # Verifies explicit HID mode parsing and debouncing
+├── pi4b/                       # ON-ROBOT CODEBASE (Deployed to /home/carson/refactored_rover/pi4b)
 │   ├── daemon/                 # THE HARDWARE DAEMON (Runs as backend.service on Port 8085)
 │   │   ├── main.py             # Process entry point
-│   │   ├── backend.py          # RobotBackend: owns /dev/ttyACM0, runs 50 Hz loop
-│   │   ├── app_manager.py      # Coordinates active/idle application exclusivity
+│   │   ├── backend.py          # Unified RobotBackend: owns /dev/ttyACM0, runs 50 Hz loop
+│   │   ├── app_manager.py      
+│   │   ├── power_manager.py    # Manages hardware power states
+│   │   ├── network_resolver.py # Handles connectivity logic
 │   │   └── routers/            # FastAPI REST endpoints
-│   │       ├── motors.py       
-│   │       ├── apps.py         
-│   │       └── media.py       
-│   │
-│   ├── touchscreen/            # THE TOUCHSCREEN UI (Runs as touchscreen.service on Port 8082)
-│   │   ├── server.py           # Pure HTTP reverse proxy server 
-│   │   └── static/             # Kiosk web assets (HTML, CSS, JS)
-│   │
-│   ├── media/                  # LOW-LEVEL A/V HARDWARE & STREAMING
-│   │   ├── audio_player.py     # paplay / ALSA playback engine 
-│   │   ├── audio_capture.py    # parecord microphone engine & hardware lock
-│   │   └── camera_streamer.py  # HTTP MJPEG streaming
-│   │
-│   ├── motion/                 # MOTION SYNTHESIS & PLAYBACK ENGINE
-│   │   ├── compiler.py         # Choreography compiler
-│   │   └── player.py           # 50 Hz trajectory dispatch
-│   │
-│   ├── utils/                  # SHARED MATH & ABSTRACTIONS
-│   │   └── math.py             # Normalized percentage clamping & coordinate transforms
-│   │
-│   └── apps/                   # MODULAR ROBOT APPLICATIONS (Isolated from Daemon)
-│       ├── teleop_app/         # ZMQ ingest -> 50 Hz follower dispatch
-│       ├── beat_bandit/        # Live dance sync with audio playback
-│       ├── joycon_app/         # Nintendo Switch handheld teleoperation
-│       │   ├── joycon_driver.py# Bluetooth HID driver
-│       │   └── controller.py   # Debouncer & Standard 0x30 / Simple 0x3F parser
-│       └── listener_app/       # Acoustic clicker pose-teaching
-│
-├── mac_mini/                   # LEADER ARM & NEURAL PROCESSING NODE
-│   ├── telemetry_host/         # Port 8086 API for leader arm
-│   └── audio_analysis/         # Neural audio processing server
-│
-├── deploy/                     # DEPLOYMENT MANIFESTS
-│   └── systemd/                # .service files (backend.service, touchscreen.service)
-│
-├── tests/                      # AUTOMATED VERIFICATION SUITE
-│   ├── test_joycon_modes.py    # Isolated Pytest logic for HID parsing
-│   └── test_audio_isolation.py # Verifies mutual exclusion lock logic
-│
-└── tools/                      # WORKSTATION UTILITIES
-    ├── run_audit.py            # Local helper to trigger Gate 1/2 Code Auditor MCP
-    └── deploy_to_pi.py         # Rsync & service reload automation
+│   │       ├── media.py        # Exposes /api/microphone/stream
+│   │       ├── motors.py       # Exposes /api/motor/multi_servo
+│   │       └── system.py       
+│   ├── media/                  # ALSA/A/V Hardware Interfaces
+│   │   ├── audio_capture.py
+│   │   └── audio_player.py
+│   ├── motion/                 # High-Level Choreography Synthesis
+│   │   ├── compiler.py
+│   │   ├── player.py
+│   │   └── sequences/          # Pre-compiled JSON choreographies
+│   ├── touchscreen/            # KIOSK UI (Runs as touchscreen.service on Port 8082)
+│   │   └── server.py           # Web server serving HTML/JS/CSS to Chromium
+│   └── apps/                   # CLIENT APPLICATIONS (Decoupled from hardware)
+│       ├── beat_bandit/        # Audio-reactive choreography app
+│       │   ├── app.py
+│       │   └── api_client.py   # REST Client for /api/motor/multi_servo dispatch
+│       ├── joycon_app/         # Bluetooth HID daemon (Runs as joycon_app.service)
+│       ├── listener_app/
+│       └── teleop_app/
 ```
-
-### Architectural Highlights:
-1. **The Two-Process Boundary:** Applications (`joycon_app`, UI) never touch `/dev/ttyACM0` or hardware libraries. The hardware daemon never handles Bluetooth, UI, or HID events.
-2. **The Single Hardware Lock:** Only `daemon/backend.py` is allowed to hold the serial port (`/dev/ttyACM0`) and execute the deterministic 50 Hz loop.
-3. **Application Isolation:** Apps communicate their normalized targets to the daemon strictly via network requests (FastAPI REST for commands, ZMQ for high-speed telemetry).
-4. **Configuration is Law:** All hardware limits, port numbers, and constraints are read from `config/*.json` on startup. Zero Python hardcoding.

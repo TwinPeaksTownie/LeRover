@@ -41,8 +41,28 @@
     "range_min": 1456,
     "range_max": 2901
   },
+  "aux_7": {
+    "id": 7,
+    "drive_mode": 0,
+    "homing_offset": 0,
+    "range_min": 0,
+    "range_max": 4095
+  },
+  "gantry_8": {
+    "id": 8,
+    "drive_mode": 0,
+    "homing_offset": 0,
+    "range_min": 0,
+    "range_max": 4095
+  },
+  "motion_defaults": {
+    "default_speed": 2400,
+    "default_acceleration": 50,
+    "min_coordinated_speed": 150,
+    "max_coordinated_speed": 3400
+  },
   "velocity_limits": {
-    "ticks_per_sec_min": 1200,
-    "ticks_per_sec_max": 16000
+    "ticks_per_sec_min": 150,
+    "ticks_per_sec_max": 3400
   }
 }

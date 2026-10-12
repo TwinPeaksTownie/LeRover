@@ -21,14 +21,18 @@ class AppStartRequest(BaseModel):
     name: str
 
 @router.post("/start")
-async def start_app(req: AppStartRequest):
-    # Process launching logic placeholder
-    return {"status": "started", "app": req.name}
+async def start_app(req: AppStartRequest, request: Request):
+    ok = request.app.state.app_manager.launch_app(req.name)
+    return {"status": "started" if ok else "failed", "app": req.name}
 
 @router.post("/stop")
-async def stop_app(req: AppStartRequest):
-    # Process stopping logic placeholder
+async def stop_app(req: AppStartRequest, request: Request):
+    request.app.state.app_manager.stop_active_app(send_sigint=True)
     return {"status": "stopped", "app": req.name}
+
+@router.get("/active")
+async def get_active_app(request: Request):
+    return {"active_app": request.app.state.app_manager.active_app}
 
 @router.get("")
 async def list_apps():

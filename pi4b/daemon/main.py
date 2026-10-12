@@ -5,8 +5,7 @@ import uvicorn
 from fastapi import FastAPI
 from contextlib import asynccontextmanager
 
-from .drivetrain_backend import DrivetrainBackend
-from .servo_backend import ServoBackend
+from .backend import RobotBackend
 from .app_manager import AppManager
 from .routers import motors, apps, system, media
 
@@ -27,7 +26,7 @@ async def vosk_health_checker(app):
             status, body = await asyncio.to_thread(fetch_health)
             if status == 200:
                 data = json.loads(body)
-                app.state.vosk_ready = (data.get("status") == "ready")
+                app.state.vosk_ready = (data["status"] == "ready")
             else:
                 app.state.vosk_ready = False
         except Exception:
@@ -42,13 +41,11 @@ async def startup_event():
     asyncio.create_task(vosk_health_checker(app))
     print("STARTING UP HARDWARE")
     from pathlib import Path
-    config_path = str(Path(__file__).resolve().parents[1] / "config")
-    app.state.drivetrain = DrivetrainBackend(config_dir=config_path)
-    app.state.servos = ServoBackend(config_dir=config_path)
-    app.state.app_manager = AppManager()
+    config_path = "/home/carson/refactored_rover/config"
+    app.state.backend = RobotBackend(config_dir=config_path)
+    app.state.app_manager = AppManager(backend=app.state.backend)
     
-    app.state.drivetrain.start()
-    app.state.servos.start()
+    app.state.backend.start()
     try:
         blarg_path = media.get_audio_file("smw_blargg")
         if blarg_path:
@@ -71,10 +68,8 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     print("SHUTTING DOWN HARDWARE")
-    if hasattr(app.state, "drivetrain"):
-        app.state.drivetrain.stop()
-    if hasattr(app.state, "servos"):
-        app.state.servos.stop()
+    if hasattr(app.state, "backend"):
+        app.state.backend.stop()
 
 # Mount REST endpoints for the Two-Process Boundary
 app.include_router(motors.router, prefix="/api")
@@ -89,4 +84,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     
     print(f"Starting Hardware Daemon on port {args.port}...")
-    uvicorn.run("daemon.main:app", host="0.0.0.0", port=args.port, reload=False)
+    uvicorn.run("pi4b.daemon.main:app", host="0.0.0.0", port=args.port, reload=False)

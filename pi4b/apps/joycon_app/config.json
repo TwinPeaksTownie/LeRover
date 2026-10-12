@@ -47,7 +47,7 @@
     "chord_click_suppress_sec": 0.5
   },
   "chimes": {
-    "app_start": "app_start",
+    "app_start": "rover_arm_drivetrain",
     "device_connect": "device_connect",
     "disconnect": "disconnect",
     "arm_rover": "rover_arm_drivetrain",

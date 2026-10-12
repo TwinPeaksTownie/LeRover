@@ -23,7 +23,13 @@ import urllib.error
 from typing import Optional, Dict, Any, List
 
 from websockets.sync.client import connect as ws_connect
-from apps.listener_app.intent_parser import strip_hallucinated_the
+try:
+    from apps.listener_app.intent_parser import strip_hallucinated_the
+except ImportError:
+    try:
+        from pi4b.apps.listener_app.intent_parser import strip_hallucinated_the
+    except ImportError:
+        from intent_parser import strip_hallucinated_the
 
 logger = logging.getLogger("so101.listener_app.vosk_client")
 

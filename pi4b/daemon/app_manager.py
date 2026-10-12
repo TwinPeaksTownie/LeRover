@@ -1,48 +1,264 @@
 import time
 import threading
+import json
+import logging
+import os
+import sys
+import subprocess
+import zmq
 from typing import Optional
+
+logger = logging.getLogger("daemon.app_manager")
 
 class AppManager:
     """Traffic cop that manages which app has priority to drive the hardware."""
-    def __init__(self):
+    def __init__(self, backend=None):
         self._lock = threading.Lock()
         self.active_app: Optional[str] = None
+        self.active_proc: Optional[subprocess.Popen] = None
+        self.backend = backend
         self.last_ping: float = 0.0
         self.timeout_sec = 2.0
+        self.joycon_heartbeat = 0.0
+
+        self.repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        gestures_path = os.path.join(self.repo_root, "config", "gestures_universal.json")
+        try:
+            with open(gestures_path, "r") as f:
+                self.universal_gestures = json.load(f).get("gestures", {})
+        except Exception as e:
+            logger.error(f"Failed to load universal gestures: {e}")
+            self.universal_gestures = {}
+
+        # Button edge & hold detection state
+        self.btn_prev: dict[str, bool] = {}
+        self.press_start: dict[str, float] = {}
+        self.hold_triggered: dict[str, bool] = {}
+
+        self.context = zmq.Context()
+        self.sub_socket = self.context.socket(zmq.SUB)
+        self.sub_socket.connect("tcp://127.0.0.1:5556")
+        self.sub_socket.setsockopt_string(zmq.SUBSCRIBE, "")
+
+        self.listener_thread = threading.Thread(target=self._zmq_listener, daemon=True)
+        self.listener_thread.start()
+
+    def _play_chime(self, event_name: str):
+        def _post():
+            try:
+                import urllib.request
+                req = urllib.request.Request(
+                    "http://127.0.0.1:8085/api/play_sound",
+                    data=json.dumps({"event": event_name}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"}
+                )
+                with urllib.request.urlopen(req, timeout=1.5):
+                    pass
+            except Exception as e:
+                logger.debug("Failed to dispatch chime '%s': %s", event_name, e)
+        threading.Thread(target=_post, daemon=True, name=f"Chime-{event_name}").start()
+
+    def _zmq_listener(self):
+        logger.info("AppManager JoyCon ZMQ listener started.")
+        while True:
+            try:
+                msg = self.sub_socket.recv_json()
+                endpoint = msg.get("endpoint")
+                payload = msg.get("payload", {})
+
+                if endpoint == "/joycon/heartbeat":
+                    self.joycon_heartbeat = time.time()
+                
+                elif endpoint == "/joycon/state":
+                    self._process_joycon_state(payload)
+                    
+            except Exception as e:
+                logger.error(f"ZMQ listener error: {e}")
+                time.sleep(1)
+
+    def _process_joycon_state(self, state: dict):
+        if "buttons" not in state:
+            return
+            
+        now = time.time()
+        btns = state["buttons"]
+        
+        # Check universal buttons (supporting both lower and uppercase keys)
+        btn_y = bool(btns.get("y", False) or btns.get("Y", False))
+        btn_a = bool(btns.get("a", False) or btns.get("A", False))
+        btn_b = bool(btns.get("b", False) or btns.get("B", False))
+
+        for key, pressed in [("Y", btn_y), ("A", btn_a), ("B", btn_b)]:
+            prev = self.btn_prev.get(key, False)
+            if pressed and not prev:
+                # Button pressed down
+                self.press_start[key] = now
+                self.hold_triggered[key] = False
+            elif pressed and prev:
+                # Button being held
+                duration = now - self.press_start.get(key, now)
+                if duration >= 2.0 and not self.hold_triggered.get(key, False):
+                    self.hold_triggered[key] = True
+                    if key == "A":
+                        logger.info("⏱️ Detected A_HOLD_2S on Joy-Con")
+                        self.execute_universal_action("A_HOLD_2S")
+                    elif key == "B":
+                        logger.info("⏱️ Detected B_HOLD_2S on Joy-Con")
+                        self.execute_universal_action("B_HOLD_2S")
+            elif not pressed and prev:
+                # Button released
+                duration = now - self.press_start.get(key, now)
+                if not self.hold_triggered.get(key, False):
+                    if key == "Y" and duration < 1.0:
+                        logger.info("👆 Detected Y_CLICK on Joy-Con")
+                        self.execute_universal_action("Y_CLICK")
+            self.btn_prev[key] = pressed
+
+    def stop_active_app(self, send_sigint: bool = True):
+        with self._lock:
+            proc = self.active_proc
+            app_name = self.active_app
+            self.active_app = None
+            self.active_proc = None
+
+        if proc is not None:
+            logger.info(f"🛑 Cleanly stopping active app '{app_name}' (PID {proc.pid})...")
+            try:
+                if send_sigint:
+                    import signal
+                    proc.send_signal(signal.SIGINT)
+                    try:
+                        proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=1.0)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                else:
+                    proc.terminate()
+            except Exception as e:
+                logger.error(f"Error terminating app process: {e}")
+
+        if self.backend:
+            try:
+                self.backend.set_drive(0.0, 0.0)
+            except Exception as e:
+                logger.debug(f"Failed damping drive on app stop: {e}")
+
+    def _get_app_start_chime(self, app_name: str) -> Optional[str]:
+        cfg_path = os.path.join(self.repo_root, "pi4b", "apps", app_name, "config.json")
+        if os.path.exists(cfg_path):
+            try:
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    cfg = json.load(f)
+                    return cfg.get("chimes", {}).get("app_start")
+            except Exception as e:
+                logger.debug(f"Failed to read chime from {cfg_path}: {e}")
+        return "app_start"
+
+    def launch_app(self, app_name: str) -> bool:
+        self.stop_active_app(send_sigint=True)
+
+        app_script_map = {
+            "joycon_app": os.path.join(self.repo_root, "pi4b", "apps", "joycon_app", "app.py"),
+            "listener_app": os.path.join(self.repo_root, "pi4b", "apps", "listener_app", "app.py"),
+            "preset_app": os.path.join(self.repo_root, "pi4b", "apps", "preset_app", "app.py"),
+        }
+        script = app_script_map.get(app_name)
+        if not script or not os.path.exists(script):
+            logger.error(f"Cannot launch app: unknown or missing script '{script}'")
+            return False
+
+        logger.info(f"🚀 Spawning '{app_name}' from {script}...")
+        try:
+            env = dict(os.environ)
+            env["PYTHONPATH"] = f"{self.repo_root}:{os.path.join(self.repo_root, 'pi4b')}"
+            proc = subprocess.Popen([sys.executable, script], env=env)
+            with self._lock:
+                self.active_proc = proc
+                self.active_app = app_name
+                self.last_ping = time.time()
+
+            # Confirm process startup using the app's scoped config variable
+            chime = self._get_app_start_chime(app_name)
+            if chime:
+                self._play_chime(chime)
+            return True
+        except Exception as e:
+            logger.error(f"Failed to spawn app '{app_name}': {e}")
+            return False
+
+    def execute_universal_action(self, gesture_key: str):
+        if gesture_key not in self.universal_gestures:
+            return
+            
+        action_def = self.universal_gestures[gesture_key]
+        action = action_def.get("action")
+        
+        if action == "sigint":
+            logger.warning(f"🚨 [UNIVERSAL INTERRUPT] Caught {gesture_key}. Tearing down active app: {self.active_app}")
+            self.stop_active_app(send_sigint=True)
+            self._play_chime("app_exit_idle")
+        
+        elif action == "sigint_and_launch":
+            target = action_def.get("target_app")
+            logger.warning(f"🚨 [UNIVERSAL INTERRUPT] Caught {gesture_key}. Tearing down active app and launching {target}")
+            self.launch_app(target)
 
     def request_control(self, app_name: str, priority: int = 0) -> bool:
-        """Returns True if the app is granted control. Refreshes lease if already active."""
         now = time.time()
         with self._lock:
+            if self.active_proc is not None and self.active_proc.poll() is not None:
+                logger.info(f"Active app '{self.active_app}' process terminated.")
+                self.active_proc = None
+                self.active_app = None
+
             if self.active_app is None or (now - self.last_ping) > self.timeout_sec:
                 self.active_app = app_name
                 self.last_ping = now
                 return True
-            
             if self.active_app == app_name:
                 self.last_ping = now
                 return True
-            
-            # High priority apps (like joycon_app) could override here if needed
             if priority >= 10:
                 self.active_app = app_name
                 self.last_ping = now
                 return True
-                
             return False
 
     def release_control(self, app_name: str) -> None:
-        """Explicitly releases control for an app."""
         with self._lock:
-            if self.active_app == app_name:
+            if self.active_proc is not None and self.active_proc.poll() is None:
+                if app_name == "ALL":
+                    self.active_app = None
+                return
+            if self.active_app == app_name or app_name == "ALL":
                 self.active_app = None
 
     def has_control(self, app_name: str) -> bool:
-        """Checks if an app currently holds the lock."""
         now = time.time()
         with self._lock:
+            if self.active_proc is not None:
+                if self.active_proc.poll() is not None:
+                    logger.info(f"Active app '{self.active_app}' process terminated.")
+                    self.active_proc = None
+                    self.active_app = None
+                    return False
+                return self.active_app == app_name
+
             if self.active_app == app_name and (now - self.last_ping) <= self.timeout_sec:
                 return True
             if self.active_app == app_name and (now - self.last_ping) > self.timeout_sec:
-                self.active_app = None # Lazy expiration
+                self.active_app = None
             return False
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    logger.info("Starting App Manager ZMQ Daemon...")
+    manager = AppManager()
+    try:
+        while True:
+            time.sleep(1.0)
+    except KeyboardInterrupt:
+        logger.info("App Manager shutting down.")

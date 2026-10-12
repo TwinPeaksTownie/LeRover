@@ -20,7 +20,7 @@
     "assert_dtr": true,
     "assert_rts": true,
     "serial_timeout_sec": 0.01,
-    "write_timeout_sec": 0.25,
+    "write_timeout_sec": 1.0,
     "max_consecutive_write_failures": 5
   },
   "distance_sensor": {

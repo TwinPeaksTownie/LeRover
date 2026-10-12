@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-import subprocess
 import logging
-import json
-import os
+
+from pi4b.media.audio_player import get_audio_file, play_audio, stop_audio
+from pi4b.media.audio_capture import generate_audio_stream
 
 router = APIRouter(tags=["media"])
 
@@ -15,42 +16,10 @@ class PlaySoundRequest(BaseModel):
     blocking: bool = False
     action: str = ""
 
-def get_audio_file(event_name: str) -> str:
-    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    config_path = os.path.join(base_dir, "config", "audio_files.json")
-    if not os.path.exists(config_path):
-        config_path = os.path.join(os.path.dirname(base_dir), "config", "audio_files.json")
-    if not os.path.exists(config_path):
-        return ""
-    try:
-        with open(config_path, "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-            file_name = cfg["events"].get(event_name, {}).get("file", "")
-            if file_name:
-                
-                search_dirs = [
-                    "/home/carson/so101/assets/sounds",
-                    "/home/carson/touch_ui/assets/sounds",
-                    "/home/carson/mario_sounds"
-                ]
-                for d in search_dirs:
-                    cand = os.path.join(d, file_name)
-                    if os.path.exists(cand):
-                        return cand
-                # Fallback to touch_ui if we can't find it locally (maybe not mounted)
-                return f"/home/carson/touch_ui/assets/sounds/{file_name}"
-
-    except Exception as e:
-        logging.error("Failed to read audio config: %s", e)
-    return ""
-
 @router.post("/play_sound")
 async def play_sound(req: PlaySoundRequest):
     if req.action in ("stop", "clear"):
-        try:
-            subprocess.run(["killall", "paplay"], check=False)
-        except Exception:
-            pass
+        stop_audio()
         return {"status": "ok", "action": "stopped"}
 
     target_wav = req.wav_path
@@ -58,15 +27,16 @@ async def play_sound(req: PlaySoundRequest):
         target_wav = get_audio_file(req.event)
 
     if target_wav:
-        # We just run aplay in the background
-        try:
-            
-            env = dict(os.environ)
-            env["XDG_RUNTIME_DIR"] = "/run/user/1000"
-            env["PULSE_SERVER"] = "unix:/run/user/1000/pulse/native"
-            subprocess.Popen(["paplay", "--latency-msec=20", target_wav], env=env)
-
-        except Exception as e:
-            logging.debug("aplay failed: %s", e)
+        if req.stop_previous:
+            stop_audio()
+        play_audio(target_wav)
 
     return {"status": "ok", "sound": req.event or target_wav}
+
+@router.get("/microphone/stream")
+async def stream_microphone():
+    """Streams live microphone audio as raw PCM."""
+    return StreamingResponse(
+        generate_audio_stream(),
+        media_type="application/octet-stream"
+    )

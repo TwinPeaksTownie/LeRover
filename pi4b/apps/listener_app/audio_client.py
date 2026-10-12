@@ -35,11 +35,7 @@ class AudioStreamClient:
         self.chunk_bytes = self.chunk_samples * 2  # 16-bit mono PCM = 2 bytes per sample
 
     def _get_base_url(self) -> str:
-        if self.pi4b_ip_override:
-            ip = self.pi4b_ip_override
-        else:
-            import network_resolver
-            ip = network_resolver.get_pi4b_ip(prefer_port=self.pi4b_port)
+        ip = self.pi4b_ip_override or "127.0.0.1"
         return f"http://{ip}:{self.pi4b_port}"
 
     def get_stream_url(self) -> str:

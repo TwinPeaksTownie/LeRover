@@ -11,7 +11,8 @@
   },
   "execution": {
     "single_turn": false,
-    "max_retries": 2
+    "max_retries": 2,
+    "btn_debounce_sec": 0.25
   },
   "hotword": {
     "chunk_samples": 1280,
@@ -62,7 +63,8 @@
   },
   "motion": {
     "interpolation_duration_sec": 1.2,
-    "interpolation_steps": 35,
+    "interpolation_steps": 16,
+    "acceleration": 50,
     "dead_posture": "arch"
   },
   "posture_aliases": {
@@ -81,7 +83,7 @@
     "bang you are dead": "play_dead"
   },
   "network": {
-    "pi4b_port": 8082,
+    "pi4b_port": 8085,
     "mac_port": 8086,
     "vosk_server_port": 8059,
     "vosk_websocket_port": 2700

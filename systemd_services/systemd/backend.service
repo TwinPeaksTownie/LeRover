@@ -1,0 +1,13 @@
+[Unit]
+Description=Hardware Daemon
+After=network.target
+
+[Service]
+Type=simple
+User=carson
+WorkingDirectory=/home/carson/refactored_rover/pi4b/daemon
+ExecStart=/usr/bin/python3 main.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

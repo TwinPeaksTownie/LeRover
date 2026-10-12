@@ -24,7 +24,7 @@ async def vosk_status():
         with urllib.request.urlopen(req, timeout=1.0) as response:
             if response.status == 200:
                 data = json.loads(response.read().decode())
-                return {"vosk_ready": data.get("status") == "ready"}
+                return {"vosk_ready": data["status"] == "ready"}
     except Exception as e:
         logging.error(f"Failed to check Vosk status: {e}")
     return {"vosk_ready": False}

@@ -1,0 +1,157 @@
+{
+  "stand": {
+    "timestamp": 1787854607.0,
+    "normalized": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 26.0,
+      "elbow_flex": 46.0,
+      "wrist_flex": 70.0,
+      "wrist_roll": 50.0,
+      "gripper": 0.0
+    },
+    "rom_pct": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 26.0,
+      "elbow_flex": 46.0,
+      "wrist_flex": 70.0,
+      "wrist_roll": 50.0,
+      "gripper": 0.0
+    },
+    "raw_ticks": {
+      "1": 2109,
+      "2": 1531,
+      "3": 1165,
+      "4": 2386,
+      "5": 1971,
+      "6": 1460
+    },
+    "aux": {
+      "7": 2048,
+      "8": 2400
+    }
+  },
+  "squat": {
+    "timestamp": 1787821625.8206272,
+    "normalized": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 4.0,
+      "elbow_flex": 69.0,
+      "wrist_flex": 70.0,
+      "wrist_roll": 50.0,
+      "gripper": 0.0
+    },
+    "rom_pct": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 4.0,
+      "elbow_flex": 69.0,
+      "wrist_flex": 70.0,
+      "wrist_roll": 50.0,
+      "gripper": 0.0
+    },
+    "raw_ticks": {
+      "1": 2099,
+      "2": 997,
+      "3": 1600,
+      "4": 2386,
+      "5": 1977,
+      "6": 1462
+    },
+    "aux": {
+      "7": 2048,
+      "8": 2400
+    }
+  },
+  "sit": {
+    "timestamp": 1787821625.8206272,
+    "normalized": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 4.0,
+      "elbow_flex": 69.0,
+      "wrist_flex": 70.0,
+      "wrist_roll": 50.0,
+      "gripper": 0.0
+    },
+    "rom_pct": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 4.0,
+      "elbow_flex": 69.0,
+      "wrist_flex": 70.0,
+      "wrist_roll": 50.0,
+      "gripper": 0.0
+    },
+    "raw_ticks": {
+      "1": 2099,
+      "2": 997,
+      "3": 1600,
+      "4": 2386,
+      "5": 1977,
+      "6": 1462
+    },
+    "aux": {
+      "7": 2048,
+      "8": 2400
+    }
+  },
+  "tiptoe": {
+    "timestamp": 1787854668.0,
+    "normalized": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 43.0,
+      "elbow_flex": 19.0,
+      "wrist_flex": 70.0,
+      "wrist_roll": 50.0,
+      "gripper": 0.0
+    },
+    "rom_pct": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 43.0,
+      "elbow_flex": 19.0,
+      "wrist_flex": 70.0,
+      "wrist_roll": 50.0,
+      "gripper": 0.0
+    },
+    "raw_ticks": {
+      "1": 2110,
+      "2": 1924,
+      "3": 559,
+      "4": 2386,
+      "5": 1971,
+      "6": 1503
+    },
+    "aux": {
+      "7": 2048,
+      "8": 2400
+    }
+  },
+  "arch": {
+    "timestamp": 1787854700.0,
+    "normalized": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 10.0,
+      "elbow_flex": 20.0,
+      "wrist_flex": 50.0,
+      "wrist_roll": 50.0,
+      "gripper": 0.0
+    },
+    "rom_pct": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 10.0,
+      "elbow_flex": 20.0,
+      "wrist_flex": 50.0,
+      "wrist_roll": 50.0,
+      "gripper": 0.0
+    },
+    "raw_ticks": {
+      "1": 2048,
+      "2": 1150,
+      "3": 590,
+      "4": 2048,
+      "5": 1971,
+      "6": 1460
+    },
+    "aux": {
+      "7": 2048,
+      "8": 2400
+    }
+  }
+}
