@@ -9,6 +9,10 @@ import {
     isPokeballRunning,
     isPokeballConnected,
     isMasterDaemonRunning,
+    isRobotReady,
+    isDrivetrainConnected,
+    isServosPowered,
+    currentBusVoltage,
     isStudioRunning,
     isClackPoseRunning,
     isBeatBanditAppRunning,
@@ -55,6 +59,10 @@ import {
     setIsPokeballRunning,
     setIsPokeballConnected,
     setIsMasterDaemonRunning,
+    setIsRobotReady,
+    setIsDrivetrainConnected,
+    setIsServosPowered,
+    setCurrentBusVoltage,
     setIsStudioRunning,
     setIsClackPoseRunning,
     setIsBeatBanditAppRunning,
@@ -107,7 +115,7 @@ export function setHeaderAlert(msg) {
 }
 
 export function renderButtonStates() {
-    const stateKey = `${isFollowerRunning}_${isLeaderRunning}_${isStudioRunning}_${isClackPoseRunning}_${isBeatBanditAppRunning}_${isBeatBanditDancing}_${isListenerAppRunning}_${isMasterDaemonRunning}_${isPokeballRunning}_${isPokeballConnected}`;
+    const stateKey = `${isFollowerRunning}_${isLeaderRunning}_${isStudioRunning}_${isClackPoseRunning}_${isBeatBanditAppRunning}_${isBeatBanditDancing}_${isListenerAppRunning}_${isMasterDaemonRunning}_${isRobotReady}_${isDrivetrainConnected}_${isServosPowered}_${isPokeballRunning}_${isPokeballConnected}`;
     if (lastRenderedButtonsKey === stateKey) {
         return; // Zero DOM mutations when state is unchanged!
     }
@@ -436,12 +444,24 @@ export function renderButtonStates() {
         } else if (isFollowerRunning) {
             topStatusDot.className = 'status-led led-green';
             topStatusText.innerText = 'TELEOP ACTIVE';
-        } else if (isMasterDaemonRunning) {
-            topStatusDot.className = 'status-led led-green';
-            topStatusText.innerText = 'ROBOT READY';
-        } else {
+        } else if (!isMasterDaemonRunning) {
             topStatusDot.className = 'status-led led-red';
             topStatusText.innerText = 'BACKEND OFFLINE';
+        } else if (isRobotReady) {
+            topStatusDot.className = 'status-led led-green';
+            topStatusText.innerText = 'ROBOT READY';
+        } else if (!isServosPowered && !isDrivetrainConnected) {
+            topStatusDot.className = 'status-led led-red';
+            topStatusText.innerText = 'HARDWARE UNPLUGGED';
+        } else if (!isServosPowered) {
+            topStatusDot.className = 'status-led led-amber';
+            topStatusText.innerText = 'NO 12V / SERVOS';
+        } else if (!isDrivetrainConnected) {
+            topStatusDot.className = 'status-led led-amber';
+            topStatusText.innerText = 'NO KB2040';
+        } else {
+            topStatusDot.className = 'status-led led-amber';
+            topStatusText.innerText = 'INITIALIZING...';
         }
     }
 }
@@ -1288,22 +1308,33 @@ export function updateTelemetryUI(data) {
     }
 
     // Bus voltage & aux calibration telemetry
-    const busVoltVal = (data.bus_voltage !== undefined && data.bus_voltage !== null) ? data.bus_voltage : (ht.bus_voltage !== undefined ? ht.bus_voltage : null);
+    const sTel = ht.servos || {};
+    const dTel = ht.drivetrain || {};
+    const busVoltVal = (data.bus_voltage !== undefined && data.bus_voltage !== null) ? data.bus_voltage : (sTel.bus_voltage !== undefined ? sTel.bus_voltage : null);
     const voltBadge = document.getElementById('topVoltageBadge');
-    if (voltBadge && busVoltVal !== null && busVoltVal > 0) {
-        voltBadge.innerText = `${busVoltVal.toFixed(1)}V`;
-        voltBadge.style.borderColor = busVoltVal >= 11.5 ? '#00ff66' : '#ffaa00';
-        voltBadge.style.color = busVoltVal >= 11.5 ? '#00ff66' : '#ffaa00';
+    if (voltBadge) {
+        if (busVoltVal !== null && busVoltVal >= 1.0) {
+            voltBadge.innerText = `${busVoltVal.toFixed(1)}V`;
+            voltBadge.style.borderColor = busVoltVal >= 11.5 ? '#00ff66' : (busVoltVal >= 10.5 ? '#ffaa00' : '#ff3344');
+            voltBadge.style.color = busVoltVal >= 11.5 ? '#00ff66' : (busVoltVal >= 10.5 ? '#ffaa00' : '#ff3344');
+        } else {
+            voltBadge.innerText = '12V OFF';
+            voltBadge.style.borderColor = '#ff3344';
+            voltBadge.style.color = '#ff3344';
+        }
     }
     if (data.aux_calibration || ht.aux_calibration) {
         setAuxCalibrationData(data.aux_calibration || ht.aux_calibration);
     }
 
-    const pkData = data.pokeball || {};
-    setIsPokeballRunning(currentApp === 'pokeball_teleop_app');
-    setIsPokeballConnected(!!pkData.connected);
-    const pkTelem = pkData.telemetry || (ht.pokeball);
+    const isDtConnected = !!(data.drivetrain_connected !== undefined ? data.drivetrain_connected : (dTel.connected || dTel.mode === 'CONNECTED'));
+    const isSrvPowered = !!(data.servos_powered !== undefined ? data.servos_powered : (sTel.active && busVoltVal !== null && busVoltVal >= 10.5));
+    const isRbtReady = !!(data.robot_ready !== undefined ? data.robot_ready : (isDtConnected && isSrvPowered));
 
+    setIsDrivetrainConnected(isDtConnected);
+    setIsServosPowered(isSrvPowered);
+    setIsRobotReady(isRbtReady);
+    setCurrentBusVoltage(busVoltVal);
     setIsMasterDaemonRunning(!!data.backend_online);
 
     // Parse Pokeball Live Telemetry

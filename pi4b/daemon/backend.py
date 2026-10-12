@@ -115,9 +115,11 @@ class RobotBackend:
                 "normalized": None,
                 "raw": None,
                 "torque": False,
+                "voltage": None,
                 "connected": False
             } for i in range(1, 9)
         }
+        self.bus_voltage: Optional[float] = None
 
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
@@ -210,6 +212,7 @@ class RobotBackend:
             data["target_x"] = self._target_x
             data["target_y"] = self._target_y
             data["max_speed_pct"] = self.max_speed_pct
+            data["connected"] = (data.get("mode") == "CONNECTED")
             return data
 
     def _drivetrain_loop(self) -> None:
@@ -363,6 +366,13 @@ class RobotBackend:
                     logger.info("Servo bus connected on %s at %d baud", self.servo_serial_port, self.servo_baudrate)
                 except Exception as e:
                     logger.warning("Failed to connect servo bus: %s", e)
+                    with self._lock:
+                        for s in self.servos.values():
+                            s["connected"] = False
+                            s["voltage"] = None
+                            s["raw"] = None
+                            s["normalized"] = None
+                        self.bus_voltage = None
                     time.sleep(2.0)
                     continue
 
@@ -372,6 +382,7 @@ class RobotBackend:
                     time.sleep(0.05)
                     continue
 
+                volt_samples = []
                 for sid in range(1, 9):
                     if self._stop_event.is_set():
                         break
@@ -381,8 +392,28 @@ class RobotBackend:
                     with self._lock:
                         if not self.port_handler or not self.packet_handler:
                             break
-                        data, res, err = self.packet_handler.readTxRx(self.port_handler, sid, 56, 2)
-                    if res == 0 and len(data) >= 2:
+                        # Read 7 bytes starting at reg 56 (56-57 pos, 58-59 spd, 60-61 load, 62 voltage)
+                        data, res, err = self.packet_handler.readTxRx(self.port_handler, sid, 56, 7)
+                    if res == 0 and len(data) >= 7:
+                        raw_ticks = data[0] | (data[1] << 8)
+                        v_val = round(data[6] / 10.0, 1)
+                        if v_val > 1.0:
+                            volt_samples.append(v_val)
+
+                        norm_val = None
+                        if sid in self.motor_id_to_name:
+                            sid_name = self.motor_id_to_name[sid]
+                            if sid_name in self.follower_config:
+                                rmin = self.follower_config[sid_name]["range_min"]
+                                rmax = self.follower_config[sid_name]["range_max"]
+                                norm_val = round(max(0.0, min(100.0, (raw_ticks - rmin) / float(rmax - rmin) * 100.0)), 2)
+
+                        with self._lock:
+                            self.servos[sid]["raw"] = raw_ticks
+                            self.servos[sid]["normalized"] = norm_val
+                            self.servos[sid]["voltage"] = v_val
+                            self.servos[sid]["connected"] = True
+                    elif res == 0 and len(data) >= 2:
                         raw_ticks = data[0] | (data[1] << 8)
                         norm_val = None
                         if sid in self.motor_id_to_name:
@@ -396,6 +427,15 @@ class RobotBackend:
                             self.servos[sid]["raw"] = raw_ticks
                             self.servos[sid]["normalized"] = norm_val
                             self.servos[sid]["connected"] = True
+                    else:
+                        with self._lock:
+                            self.servos[sid]["connected"] = False
+
+                with self._lock:
+                    if volt_samples:
+                        self.bus_voltage = round(sum(volt_samples) / len(volt_samples), 1)
+                    else:
+                        self.bus_voltage = None
             except Exception as e:
                 logger.debug("Servo telemetry read error: %s", e)
                 with self._lock:
@@ -407,13 +447,18 @@ class RobotBackend:
                     self.port_handler = None
                     self.packet_handler = None
                     self.servo_hardware_active = False
+                    self.bus_voltage = None
+                    for s in self.servos.values():
+                        s["connected"] = False
 
             time.sleep(0.25)
 
     def get_servo_telemetry(self) -> dict:
         with self._lock:
+            any_connected = any(s["connected"] for s in self.servos.values())
             return {
-                "active": self.servo_hardware_active,
+                "active": self.servo_hardware_active and any_connected,
+                "bus_voltage": self.bus_voltage,
                 "servos": dict(self.servos)
             }
 

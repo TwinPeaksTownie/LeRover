@@ -80,23 +80,34 @@ async def emergency_stop(request: Request):
 
 @router.get("/telemetry")
 async def get_telemetry(request: Request):
-    d_tel = request.app.state.backend.get_drivetrain_telemetry()
-    s_tel = request.app.state.backend.get_servo_telemetry()
+    backend = request.app.state.backend
+    d_tel = backend.get_drivetrain_telemetry()
+    s_tel = backend.get_servo_telemetry()
     
+    bus_volt = s_tel["bus_voltage"]
+    power = {
+        "battery_volts": bus_volt if bus_volt is not None else 0.0,
+        "power_mode": "12V_ACTIVE" if (bus_volt is not None and bus_volt >= 10.5) else "NO_12V"
+    }
+
+    # Strict physical readiness requirements:
+    # 1. 12V power supplied to Waveshare/servos and reported to Pi (>= 10.5V)
+    # 2. KB2040 microcontroller connected
+    drivetrain_connected = bool(d_tel["connected"])
+    servos_powered = bool(s_tel["active"] and bus_volt is not None and bus_volt >= 10.5)
+    robot_ready = bool(drivetrain_connected and servos_powered)
+
     hardware_telemetry = {
         "drivetrain": d_tel,
         "servos": s_tel
     }
-    
-    # Try to get power stats if available, otherwise mock
-    try:
-        from daemon.power_manager import Pi500PowerManager
-        power = Pi500PowerManager().get_power_telemetry()
-    except Exception:
-        power = {"battery_volts": 12.0, "power_mode": "UNKNOWN"}
 
     return {
         "backend_online": True,
+        "robot_ready": robot_ready,
+        "bus_voltage": bus_volt if bus_volt is not None else 0.0,
+        "drivetrain_connected": drivetrain_connected,
+        "servos_powered": servos_powered,
         "vosk_ready": getattr(request.app.state, "vosk_ready", False),
         "power": power,
         "hardware_telemetry": hardware_telemetry,
