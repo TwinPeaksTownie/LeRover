@@ -69,6 +69,24 @@ RestartSec=3
 WantedBy=multi-user.target
 """
 
+    vosk_service = """[Unit]
+Description=Resident Vosk Speech Recognition Standby Server
+After=network.target
+
+[Service]
+Type=simple
+User=carson
+WorkingDirectory=/home/carson/vosk_server
+ExecStart=/usr/bin/python3 /home/carson/vosk_server/server.py
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
+"""
+
     # Upload services
     sftp = client.open_sftp()
     
@@ -78,6 +96,8 @@ WantedBy=multi-user.target
         f.write(joycon_service)
     with sftp.file('/tmp/app-manager.service', 'w') as f:
         f.write(app_manager_service)
+    with sftp.file('/tmp/vosk-server.service', 'w') as f:
+        f.write(vosk_service)
         
     sftp.close()
     
@@ -90,8 +110,8 @@ WantedBy=multi-user.target
     run_remote(client, "sudo systemctl disable aux_servo_interface.service touch_ui.service || true")
     
     # Enable and start new services
-    run_remote(client, "sudo systemctl enable joycon-service.service app-manager.service backend.service")
-    run_remote(client, "sudo systemctl restart joycon-service.service app-manager.service backend.service")
+    run_remote(client, "sudo systemctl enable joycon-service.service app-manager.service backend.service vosk-server.service")
+    run_remote(client, "sudo systemctl restart joycon-service.service app-manager.service backend.service vosk-server.service")
     
     print("Rebooting Pi as requested...")
     run_remote(client, "sudo reboot")
