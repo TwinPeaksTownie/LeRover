@@ -116,7 +116,7 @@ class ActionDispatcher:
         target_norm = self.postures[action]
         logger.info("Executing posture '%s' -> %s", action, target_norm)
 
-        acc = int(self.config.get("motion", {}).get("acceleration", 50))
+        acc = int(self.config["motion"]["acceleration"])
         self._post("/motor/multi_servo", {
             "app_name": "listener_app",
             "targets": target_norm,

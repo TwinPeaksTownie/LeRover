@@ -29,7 +29,12 @@
     "speed_step_pct": 5,
     "speed_step_cooldown_sec": 0.25,
     "auto_zero_samples": 30,
-    "gantry_step_ticks": 500,
+    "gantry_step_pct": 5.0,
+    "gantry_min_pct": 0.0,
+    "gantry_max_pct": 100.0,
+    "pedestal_step_pct": 5.0,
+    "pedestal_min_pct": 0.0,
+    "pedestal_max_pct": 100.0,
     "aux_lock_duration_sec": 0.6
   },
   "imu": {

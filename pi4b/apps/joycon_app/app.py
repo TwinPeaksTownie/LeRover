@@ -28,17 +28,17 @@ class TeleopApp:
         self.gestures = {}
         if os.path.exists(gestures_path):
             with open(gestures_path, "r", encoding="utf-8") as f:
-                self.gestures = json.load(f).get("gestures", {})
+                self.gestures = json.load(f)["gestures"]
 
-        control_cfg = self.config.get("control", {})
-        self.deadzone = float(control_cfg.get("deadzone", 0.12))
-        self.speed_step_pct = int(control_cfg.get("speed_step_pct", 5))
-        self.gantry_step = float(control_cfg.get("gantry_step_ticks", 50.0))
-        self.gantry_min = -500.0
-        self.gantry_max = 500.0
-        self.pedestal_step = float(control_cfg.get("gantry_step_ticks", 50.0))
-        self.pedestal_min = -500.0
-        self.pedestal_max = 500.0
+        control_cfg = self.config["control"]
+        self.deadzone = float(control_cfg["deadzone"])
+        self.speed_step_pct = int(control_cfg["speed_step_pct"])
+        self.gantry_step = float(control_cfg["gantry_step_pct"])
+        self.gantry_min = float(control_cfg["gantry_min_pct"])
+        self.gantry_max = float(control_cfg["gantry_max_pct"])
+        self.pedestal_step = float(control_cfg["pedestal_step_pct"])
+        self.pedestal_min = float(control_cfg["pedestal_min_pct"])
+        self.pedestal_max = float(control_cfg["pedestal_max_pct"])
 
         # ZMQ state subscription
         self.context = zmq.Context()
@@ -54,8 +54,8 @@ class TeleopApp:
         self.x_offset = 0.0
         self.y_offset = 0.0
 
-        self.gantry_target = 0.0
-        self.pedestal_target = 0.0
+        self.gantry_target = (self.gantry_min + self.gantry_max) / 2.0
+        self.pedestal_target = (self.pedestal_min + self.pedestal_max) / 2.0
         self.last_aux_action_time = 0.0
 
         self.current_x = 0.0
@@ -88,8 +88,8 @@ class TeleopApp:
             self.executor.submit(_send)
 
     def play_chime(self, event_name: str):
-        chimes = self.config.get("chimes", {})
-        mapped = chimes.get(event_name, event_name)
+        chimes = self.config["chimes"]
+        mapped = chimes[event_name]
         self._post("/play_sound", {"event": mapped})
 
     def request_lock(self, now: float):

@@ -24,11 +24,11 @@ class AppManager:
         self.repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         gestures_path = os.path.join(self.repo_root, "config", "gestures_universal.json")
         try:
-            with open(gestures_path, "r") as f:
-                self.universal_gestures = json.load(f).get("gestures", {})
+            with open(gestures_path, "r", encoding="utf-8") as f:
+                self.universal_gestures = json.load(f)["gestures"]
         except Exception as e:
-            logger.error(f"Failed to load universal gestures: {e}")
-            self.universal_gestures = {}
+            logger.error("Failed to load universal gestures from %s: %s", gestures_path, e)
+            raise
 
         # Button edge & hold detection state
         self.btn_prev: dict[str, bool] = {}
@@ -194,7 +194,7 @@ class AppManager:
             return
             
         action_def = self.universal_gestures[gesture_key]
-        action = action_def.get("action")
+        action = action_def["action"]
         
         if action == "sigint":
             logger.warning(f"🚨 [UNIVERSAL INTERRUPT] Caught {gesture_key}. Tearing down active app: {self.active_app}")
@@ -202,7 +202,7 @@ class AppManager:
             self._play_chime("app_exit_idle")
         
         elif action == "sigint_and_launch":
-            target = action_def.get("target_app")
+            target = action_def["target_app"]
             logger.warning(f"🚨 [UNIVERSAL INTERRUPT] Caught {gesture_key}. Tearing down active app and launching {target}")
             self.launch_app(target)
 

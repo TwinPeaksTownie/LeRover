@@ -133,11 +133,11 @@ class PiranhaPoseApp(BaseApp):
         self.logger.info("PiranhaPoseApp active. Starting ZMQ shake listener...")
         
         # Load shake thresholds
-        shake_cfg = self.config.get("shake_detector", {})
-        threshold_g = float(shake_cfg.get("shake_threshold_g", 2.2))
-        cooldown_sec = float(shake_cfg.get("shake_cooldown_sec", 0.35))
-        window_sec = float(shake_cfg.get("shake_window_sec", 1.2))
-        baseline_alpha = float(shake_cfg.get("baseline_alpha", 0.1))
+        shake_cfg = self.config["shake_detector"]
+        threshold_g = float(shake_cfg["shake_threshold_g"])
+        cooldown_sec = float(shake_cfg["shake_cooldown_sec"])
+        window_sec = float(shake_cfg["shake_window_sec"])
+        baseline_alpha = float(shake_cfg["baseline_alpha"])
         
         import zmq
         context = zmq.Context()

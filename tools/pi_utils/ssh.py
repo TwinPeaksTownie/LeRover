@@ -183,5 +183,5 @@ def sftp_mkdir_p(sftp: paramiko.SFTPClient, remote_dir: str):
         except IOError:
             try:
                 sftp.mkdir(cur)
-            except IOError:
-                pass
+            except IOError as err:
+                logger.debug("SFTP mkdir '%s' notice: %s", cur, err)

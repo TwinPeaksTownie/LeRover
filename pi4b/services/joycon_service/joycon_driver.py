@@ -131,8 +131,8 @@ class JoyConDriver:
                     if self.fd is not None:
                         try:
                             os.close(self.fd)
-                        except Exception:
-                            pass
+                        except Exception as e_close:
+                            logger.debug("Failed closing fd: %s", e_close)
                     self.fd = None
 
         # Fallback to hidapi (Windows or fallback environments)

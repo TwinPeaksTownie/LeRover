@@ -46,15 +46,15 @@ class RobotBackend:
             for name, cfg in self.follower_config.items()
             if isinstance(cfg, dict) and "id" in cfg
         }
-        motion_defs = self.follower_config.get("motion_defaults", {})
-        self.default_speed = int(motion_defs.get("default_speed", 2400))
-        self.default_acc = int(motion_defs.get("default_acceleration", 50))
-        self.min_coordinated_speed = int(motion_defs.get("min_coordinated_speed", 150))
-        self.max_coordinated_speed = int(motion_defs.get("max_coordinated_speed", 3400))
+        motion_defs = self.follower_config["motion_defaults"]
+        self.default_speed = int(motion_defs["default_speed"])
+        self.default_acc = int(motion_defs["default_acceleration"])
+        self.min_coordinated_speed = int(motion_defs["min_coordinated_speed"])
+        self.max_coordinated_speed = int(motion_defs["max_coordinated_speed"])
 
         # Hardware ports
         self.servo_serial_port = self.net_config["hardware"]["serial_port"]
-        self.servo_baudrate = int(self.net_config["hardware"].get("baudrate", 1000000))
+        self.servo_baudrate = int(self.net_config["hardware"]["baudrate"])
         self.drivetrain_serial_port = self.net_config["hardware"]["rover_serial_port"]
         self.drivetrain_baudrate = self.net_config["hardware"]["rover_baudrate"]
 
@@ -320,8 +320,8 @@ class RobotBackend:
                         logger.error("Too many consecutive write failures (%d). Reconnecting port.", consecutive_write_failures)
                         try:
                             ser.close()
-                        except Exception:
-                            pass
+                        except Exception as e_close:
+                            logger.debug("Serial close exception: %s", e_close)
                         ser = None
 
             elapsed = time.time() - loop_start
@@ -385,11 +385,12 @@ class RobotBackend:
                     if res == 0 and len(data) >= 2:
                         raw_ticks = data[0] | (data[1] << 8)
                         norm_val = None
-                        sid_name = self.motor_id_to_name.get(sid)
-                        if sid_name and sid_name in self.follower_config:
-                            rmin = self.follower_config[sid_name]["range_min"]
-                            rmax = self.follower_config[sid_name]["range_max"]
-                            norm_val = round(max(0.0, min(100.0, (raw_ticks - rmin) / float(rmax - rmin) * 100.0)), 2)
+                        if sid in self.motor_id_to_name:
+                            sid_name = self.motor_id_to_name[sid]
+                            if sid_name in self.follower_config:
+                                rmin = self.follower_config[sid_name]["range_min"]
+                                rmax = self.follower_config[sid_name]["range_max"]
+                                norm_val = round(max(0.0, min(100.0, (raw_ticks - rmin) / float(rmax - rmin) * 100.0)), 2)
 
                         with self._lock:
                             self.servos[sid]["raw"] = raw_ticks
@@ -401,8 +402,8 @@ class RobotBackend:
                     if self.port_handler:
                         try:
                             self.port_handler.closePort()
-                        except Exception:
-                            pass
+                        except Exception as close_err:
+                            logger.debug("PortHandler closePort exception: %s", close_err)
                     self.port_handler = None
                     self.packet_handler = None
                     self.servo_hardware_active = False
@@ -445,8 +446,10 @@ class RobotBackend:
 
                 for sid_k, norm_val in targets.items():
                     sid = int(sid_k)
-                    name = self.motor_id_to_name.get(sid)
-                    if not name or name not in self.follower_config:
+                    if sid not in self.motor_id_to_name:
+                        continue
+                    name = self.motor_id_to_name[sid]
+                    if name not in self.follower_config:
                         continue
                     rmin = self.follower_config[name]["range_min"]
                     rmax = self.follower_config[name]["range_max"]

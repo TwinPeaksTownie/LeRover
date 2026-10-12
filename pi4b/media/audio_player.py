@@ -43,5 +43,5 @@ def play_audio(target_wav: str):
 def stop_audio():
     try:
         subprocess.run(["killall", "paplay"], check=False)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("Failed to killall paplay: %s", e)

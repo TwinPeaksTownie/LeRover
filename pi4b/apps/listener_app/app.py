@@ -100,7 +100,7 @@ class ListenerApp:
         self.prev_btn_b = True  # Assume pressed on startup until proven released
         self.release_guarded = False  # Armed only after seeing explicit release
         self.last_trigger_time = 0.0
-        self.debounce_sec = float(self.config.get("execution", {}).get("btn_debounce_sec", 0.25))
+        self.debounce_sec = float(self.config["execution"]["btn_debounce_sec"])
         self.last_lock_refresh = 0.0
 
     def _post(self, endpoint: str, data: dict, timeout: float = 0.5) -> None:
@@ -120,7 +120,7 @@ class ListenerApp:
         threading.Thread(target=_send, daemon=True).start()
 
     def _play_chime(self, chime_key: str) -> None:
-        event_name = str(self.config["chimes"].get(chime_key, chime_key))
+        event_name = str(self.config["chimes"][chime_key])
         logger.info("Playing chime '%s' (event: '%s')", chime_key, event_name)
         self._post("/play_sound", {"event": event_name})
 
@@ -298,8 +298,8 @@ class ListenerApp:
         try:
             self.sub_socket.close()
             self.zmq_context.term()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("Error during zmq teardown: %s", e)
         logger.info("ListenerApp shutdown complete.")
 
 
