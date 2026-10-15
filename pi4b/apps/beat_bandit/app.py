@@ -16,21 +16,12 @@ import time
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
-from app_manager import BaseApp, AppMetadata
-from api_client import DaemonApiClient as RobotBackend, dispatch_audio_event
-
-try:
-    from beat_bandit_audio import BeatBanditAudioClient, sanitize_title_and_artist
-    from beat_studio import BeatStudioManager
-    from choreography_player import ChoreographyPlayer
-    from choreography_compiler import load_dance_presets, load_choreography_probabilities, load_choreo_settings
-except ImportError:
-    import sys
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from beat_bandit_audio import BeatBanditAudioClient, sanitize_title_and_artist
-    from beat_studio import BeatStudioManager
-    from choreography_player import ChoreographyPlayer
-    from choreography_compiler import load_dance_presets, load_choreography_probabilities, load_choreo_settings
+from pi4b.daemon.app_manager import BaseApp, AppMetadata
+from pi4b.apps.beat_bandit.api_client import DaemonApiClient as RobotBackend, dispatch_audio_event
+from pi4b.apps.beat_bandit.beat_bandit_audio import BeatBanditAudioClient, sanitize_title_and_artist
+from pi4b.apps.beat_bandit.beat_studio import BeatStudioManager
+from pi4b.motion.player import ChoreographyPlayer
+from pi4b.motion.compiler import load_dance_presets, load_choreography_probabilities, load_choreo_settings
 
 APP_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = APP_DIR / "config.json"
@@ -44,16 +35,12 @@ def load_beat_bandit_config() -> dict:
 _CONFIG = load_beat_bandit_config()
 
 LIBRARY_SUBDIR = _CONFIG["library_subdir"]
-LIBRARY_DIR = Path.home() / "so101" / LIBRARY_SUBDIR
 LOCAL_LIBRARY_DIR = Path(__file__).resolve().parent.parent.parent / LIBRARY_SUBDIR
 
 
 def get_library_path() -> Path:
-    if os.name == "nt":
-        LOCAL_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
-        return LOCAL_LIBRARY_DIR
-    LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
-    return LIBRARY_DIR
+    LOCAL_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    return LOCAL_LIBRARY_DIR
 
 
 class BeatBanditApp(BaseApp):
@@ -69,6 +56,7 @@ class BeatBanditApp(BaseApp):
 
     def __init__(self, running_on_pi: bool = True) -> None:
         super().__init__(running_on_pi=running_on_pi)
+        self.logger = logging.getLogger("so101.app.beat_bandit")
         self.config = _CONFIG
         self.library_dir = get_library_path()
         self.manifest_file = self.library_dir / "manifest.json"
@@ -81,6 +69,7 @@ class BeatBanditApp(BaseApp):
         self.active_analysis: Optional[Dict[str, Any]] = None
         self.current_state: str = "IDLE"
         self.current_worker: Optional[threading.Thread] = None
+        self.error: Optional[str] = None
 
     def _load_manifest(self) -> Dict[str, Any]:
         if self.manifest_file.exists():
@@ -105,6 +94,11 @@ class BeatBanditApp(BaseApp):
             if "wav_path" not in meta:
                 raise KeyError(f"Track '{tid}' missing required 'wav_path' in manifest.")
             wav_path = meta["wav_path"]
+            if not os.path.exists(wav_path):
+                local_wav = str(self.library_dir / f"{tid}.wav")
+                if os.path.exists(local_wav):
+                    wav_path = local_wav
+                    meta["wav_path"] = local_wav
             if os.path.exists(wav_path):
                 if "bpm" in meta and meta["bpm"] is not None:
                     bpm_val = float(meta["bpm"])
@@ -290,7 +284,12 @@ class BeatBanditApp(BaseApp):
                     raise KeyError(f"Track '{track_id}' missing mandatory 'wav_path' in manifest")
             wav_path = track_meta["wav_path"]
             if not os.path.exists(wav_path):
-                raise FileNotFoundError(f"WAV audio file for track '{track_id}' not found at: {wav_path}")
+                local_wav = str(self.library_dir / f"{track_id}.wav")
+                if os.path.exists(local_wav):
+                    wav_path = local_wav
+                    track_meta["wav_path"] = local_wav
+                else:
+                    raise FileNotFoundError(f"WAV audio file for track '{track_id}' not found at: {wav_path}")
 
             if "title" not in track_meta:
                 raise KeyError(f"Track '{track_id}' missing mandatory 'title' in manifest")
@@ -388,6 +387,8 @@ class BeatBanditApp(BaseApp):
     def _handle_player_finish(self) -> None:
         self.current_state = "IDLE"
         self.audio_client.stop_playback()
+        if hasattr(self, "app_manager") and self.app_manager:
+            self.app_manager.release_control("beat_bandit")
 
     def _start_player_session(
         self,
@@ -447,6 +448,8 @@ class BeatBanditApp(BaseApp):
             self.player = None
         self.audio_client.stop_playback()
         self.current_state = "IDLE"
+        if hasattr(self, "app_manager") and self.app_manager:
+            self.app_manager.release_control("beat_bandit")
 
     def stop_and_center(self, backend: RobotBackend) -> None:
         """Stops active choreography, halts audio on Pi 4B, and dynamically homes Servos 1-8."""
@@ -471,9 +474,9 @@ class BeatBanditApp(BaseApp):
         }
 
         # Dynamic Calibration: Servos 7 and 8 computed from canonical follower.json bounds
-        follower_file = Path(__file__).resolve().parent.parent.parent / "config" / "follower.json"
+        follower_file = Path(__file__).resolve().parent.parent.parent.parent / "config" / "follower.json"
         if not follower_file.exists():
-            follower_file = Path.home() / "so101" / "config" / "follower.json"
+            follower_file = Path(__file__).resolve().parent.parent.parent / "config" / "follower.json"
         if not follower_file.exists():
             raise FileNotFoundError(f"Fail-Fast Error: 'follower.json' not found at {follower_file}")
         with open(follower_file, "r", encoding="utf-8") as f:
@@ -534,7 +537,12 @@ class BeatBanditApp(BaseApp):
             raise KeyError(f"Fail-Fast Error: 'wav_path' missing in manifest for track '{track_id}'")
         wav_path = track_meta["wav_path"]
         if not os.path.exists(wav_path):
-            raise FileNotFoundError(f"Fail-Fast Error: WAV audio file not found at '{wav_path}' for track '{track_id}'")
+            local_wav = str(self.library_dir / f"{track_id}.wav")
+            if os.path.exists(local_wav):
+                wav_path = local_wav
+                track_meta["wav_path"] = local_wav
+            else:
+                raise FileNotFoundError(f"Fail-Fast Error: WAV audio file not found at '{wav_path}' for track '{track_id}'")
 
         if "start_sec" not in block or "end_sec" not in block or "name" not in block:
             raise KeyError("Fail-Fast Error: 'name', 'start_sec', and 'end_sec' required in preview block payload")
@@ -560,9 +568,9 @@ class BeatBanditApp(BaseApp):
         neutral_s5_center = float(probs["head_tilt_s5"]["center_rom"])
 
         # Dynamically load Auxiliary Servo 8 Calibration from canonical follower.json
-        follower_file = Path(__file__).resolve().parent.parent.parent / "config" / "follower.json"
+        follower_file = Path(__file__).resolve().parent.parent.parent.parent / "config" / "follower.json"
         if not follower_file.exists():
-            follower_file = Path.home() / "so101" / "config" / "follower.json"
+            follower_file = Path(__file__).resolve().parent.parent.parent / "config" / "follower.json"
         if not follower_file.exists():
             raise FileNotFoundError("Fail-Fast Error: 'follower.json' not found on system")
         with open(follower_file, "r", encoding="utf-8") as f:
@@ -700,4 +708,15 @@ class BeatBanditApp(BaseApp):
             "end_sec": et,
             "duration": et - st,
         }
+
+
+if __name__ == "__main__":
+    import signal
+    logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s [%(name)s]: %(message)s")
+    stop_evt = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: stop_evt.set())
+    signal.signal(signal.SIGTERM, lambda *_: stop_evt.set())
+    while not stop_evt.is_set():
+        time.sleep(0.5)
+
 

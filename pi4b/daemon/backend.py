@@ -3,7 +3,9 @@ import logging
 import os
 import threading
 import time
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List, Tuple
+
+PEDESTAL_PRESETS: List[float] = [0.0, 12.5, 25.0, 37.5, 50.0, 62.5, 75.0, 87.5, 100.0]
 
 try:
     import serial
@@ -599,7 +601,7 @@ class RobotBackend:
                 logger.warning("Error in set_multi_servo_targets: %s", e)
                 return False
 
-    def set_servo_target(self, sid: int, norm_target: float) -> bool:
+    def set_servo_target(self, sid: int, norm_target: float, speed: Optional[int] = None) -> bool:
         if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
             return False
 
@@ -615,7 +617,7 @@ class RobotBackend:
         raw_target = int(rmin + (norm_target / 100.0) * (rmax - rmin))
         raw_target = max(min(rmin, rmax), min(max(rmin, rmax), raw_target))
         motor_cfg = self.follower_config[name]
-        speed = int(motor_cfg["default_speed"])
+        target_speed = int(speed) if (speed is not None and speed > 0) else int(motor_cfg["default_speed"])
 
         try:
             with self._lock:
@@ -633,7 +635,7 @@ class RobotBackend:
                         raw_val = abs(delta) | 0x8000
                     else:
                         raw_val = delta & 0x7FFF
-                    step_speed = speed
+                    step_speed = target_speed
                     data_write = [
                         raw_val & 0xFF, (raw_val >> 8) & 0xFF,
                         0, 0,
@@ -662,17 +664,142 @@ class RobotBackend:
             logger.warning("Error setting servo %d target: %s", sid, e)
             return False
 
+    def calc_next_s7_preset(self, curr_pct: float, direction: str) -> Tuple[float, bool]:
+        """Calculates next clean preset percentage relative to current physical hardware position
+        using nearest-slot snapping and hard bumper stops.
+        Returns (target_pct, at_limit).
+        """
+        direction = str(direction).lower()
+        clamped_curr = max(0.0, min(100.0, float(curr_pct)))
+        tolerance = 1.5
+
+        if direction in ("right", "cw"):
+            candidates = [p for p in PEDESTAL_PRESETS if p > clamped_curr + tolerance]
+            if candidates:
+                target_pct = candidates[0]
+                at_limit = (target_pct >= PEDESTAL_PRESETS[-1])
+            else:
+                target_pct = PEDESTAL_PRESETS[-1]
+                at_limit = True
+            return target_pct, at_limit
+        elif direction in ("left", "ccw"):
+            candidates = [p for p in PEDESTAL_PRESETS if p < clamped_curr - tolerance]
+            if candidates:
+                target_pct = candidates[-1]
+                at_limit = (target_pct <= PEDESTAL_PRESETS[0])
+            else:
+                target_pct = PEDESTAL_PRESETS[0]
+                at_limit = True
+            return target_pct, at_limit
+        else:
+            raise ValueError(f"Invalid direction: '{direction}'. Expected 'left'/'ccw' or 'right'/'cw'.")
+
+    def step_pedestal_preset(self, direction: str) -> Tuple[bool, bool, str, float, bool]:
+        """Calculates next preset percentage relative to live Servo 7 position and executes move.
+        Returns (ok, moved, msg, target_pct, at_limit).
+        """
+        with self._lock:
+            s7 = self.servos[7]
+            curr_pct = s7["normalized"]
+            if curr_pct is None:
+                if s7["raw"] is not None:
+                    rmin = self.follower_config["aux_7"]["range_min"]
+                    rmax = self.follower_config["aux_7"]["range_max"]
+                    curr_pct = round(max(0.0, min(100.0, (s7["raw"] - rmin) / float(rmax - rmin) * 100.0)), 2)
+                else:
+                    return False, False, "Hardware Error: Servo 7 position is uninitialized", 50.0, False
+
+        target_pct, at_limit = self.calc_next_s7_preset(curr_pct, direction)
+
+        if at_limit and abs(curr_pct - target_pct) <= 1.5:
+            return True, False, f"Pedestal limit reached ({target_pct}%)", target_pct, True
+
+        ok = self.set_servo_target(7, target_pct)
+        if not ok:
+            return False, False, "Hardware Error: Failed to write target to Servo 7", target_pct, at_limit
+        return True, True, f"Pedestal moved to {target_pct}%", target_pct, at_limit
+
     def set_servo_torque(self, sid: int, enable: bool) -> bool:
         if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
             return False
 
-        try:
-            with self._lock:
-                self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1 if enable else 0)
-                self.servos[sid]["torque"] = enable
-                if not enable:
-                    self._torque_asserted = False
+        with self._lock:
+            self._last_servo_cmd_time = time.time()
+            self._motion_duration = 0.25
+            res = self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1 if enable else 0)
+            if res != 0:
+                logger.warning("Error setting servo %d torque to %s (comm code %d)", sid, enable, res)
+                return False
+            self.servos[sid]["torque"] = enable
+            if not enable:
+                self._torque_asserted = False
             return True
-        except Exception as e:
-            logger.warning("Error setting servo %d torque: %s", sid, e)
-            return False
+
+    def set_arm_torque(self, enable: bool) -> bool:
+        """Sets torque state for all arm servos (1..6)."""
+        all_ok = True
+        for sid in range(1, 7):
+            if not self.set_servo_torque(sid, enable):
+                all_ok = False
+        return all_ok
+
+    def set_aux_torque(self, sid: int, enable: bool) -> bool:
+        """Sets torque state for an auxiliary servo (7 or 8)."""
+        return self.set_servo_torque(int(sid), bool(enable))
+
+    def interpolate_arm_norm(self, target_rom: Dict[Any, float], duration: float = 0.6, steps: int = 25) -> bool:
+        """Moves arm joints smoothly to normalized targets [0..100] over duration."""
+        name_to_id = {v: k for k, v in self.motor_id_to_name.items()}
+        targets: Dict[int, float] = {}
+        for k, v in target_rom.items():
+            sid = name_to_id[k] if k in name_to_id else int(k)
+            targets[sid] = float(v)
+        return self.set_multi_servo_targets(targets, duration=float(duration))
+
+    def capture_temporary_arm_pose(self) -> Optional[Dict[str, Any]]:
+        """Reads current normalized positions for arm joints (1..6) keyed by canonical motor name."""
+        with self._lock:
+            pose: Dict[str, float] = {}
+            for sid in range(1, 7):
+                if sid not in self.motor_id_to_name:
+                    return None
+                name = self.motor_id_to_name[sid]
+                norm = self.servos[sid]["normalized"]
+                if norm is None:
+                    return None
+                pose[name] = round(float(norm), 2)
+            return {"normalized": pose}
+
+    def dispatch_dance_frame(
+        self,
+        arm_rom: Dict[Any, float],
+        s7_rom: Optional[float] = None,
+        s8_goal: Optional[float] = None,
+        s8_is_rom: bool = False,
+        s8_speed: int = 0
+    ) -> bool:
+        """Dispatches a single 50 Hz choreography frame across Servos 1-8."""
+        name_to_id = {v: k for k, v in self.motor_id_to_name.items()}
+        targets: Dict[int, float] = {}
+        for k, v in arm_rom.items():
+            sid = name_to_id[k] if k in name_to_id else int(k)
+            targets[sid] = float(v)
+        if s7_rom is not None:
+            targets[7] = float(s7_rom)
+
+        ok = True
+        if targets:
+            ok = self.set_multi_servo_targets(targets)
+
+        if s8_goal is not None:
+            if s8_is_rom:
+                s8_norm = max(0.0, min(100.0, float(s8_goal)))
+            else:
+                rmin = float(self.follower_config["gantry_8"]["range_min"])
+                rmax = float(self.follower_config["gantry_8"]["range_max"])
+                s8_norm = max(0.0, min(100.0, ((float(s8_goal) - rmin) / (rmax - rmin)) * 100.0))
+            if not self.set_servo_target(8, s8_norm, speed=s8_speed if s8_speed > 0 else None):
+                ok = False
+        return ok
+
+

@@ -8,6 +8,8 @@ import subprocess
 import zmq
 from typing import Optional
 
+logger = logging.getLogger("daemon.app_manager")
+
 class AppMetadata:
     def __init__(self, name: str = "", title: str = "", description: str = "", version: str = "", tags: list = None, icon: str = ""):
         self.name = name
@@ -291,10 +293,13 @@ class AppManager:
                     return False
                 return self.active_app == app_name
 
-            if self.active_app == app_name and (now - self.last_ping) <= self.timeout_sec:
-                return True
-            if self.active_app == app_name and (now - self.last_ping) > self.timeout_sec:
+            # In-process or ping-based apps: release lock if timeout expired
+            if self.active_app is not None and (now - self.last_ping) > self.timeout_sec:
+                logger.info(f"Active app '{self.active_app}' timed out without ping. Releasing lock.")
                 self.active_app = None
+
+            if self.active_app == app_name:
+                return True
             if self.active_app is None and app_name in ("ui", "system", "manual"):
                 return True
             return False

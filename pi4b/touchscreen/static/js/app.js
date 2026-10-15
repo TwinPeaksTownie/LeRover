@@ -83,11 +83,12 @@ import {
     gantryLimits
 } from './state.js';
 
-import * as api from './api.js';
-import * as ui from './ui.js?v=2.6';
+import * as api from './api.js?v=4.1';
+import * as ui from './ui.js?v=4.3';
 
 let previousListenerState = 'IDLE';
 let lastHandledAnalysisTimestamp = 0.0;
+let lastPollStartTime = 0;
 
 // ==========================================
 // Action Handlers
@@ -96,38 +97,70 @@ let lastHandledAnalysisTimestamp = 0.0;
 export function rotatePedestal(direction) {
     const dirStr = direction === 'left' ? 'LEFT' : 'RIGHT';
     const displayEl = document.getElementById('sliderValDisplay');
+    const drawerDisplayEl = document.getElementById('drawerSliderValDisplay');
     if (displayEl) {
         displayEl.innerText = 'STEPPING ' + dirStr + '...';
         displayEl.style.color = '#ff9900';
+    }
+    if (drawerDisplayEl) {
+        drawerDisplayEl.innerText = 'STEPPING ' + dirStr + '...';
+        drawerDisplayEl.style.color = '#ff9900';
     }
     api.sendPedestalStep(direction)
         .then(async r => {
             const data = await r.json().catch(() => ({}));
             if (!r.ok || data.status === 'error') {
-                ui.setHeaderAlert(data.message || data.error || 'SERVO UNRESPONSIVE');
+                const errMsg = data.detail || data.message || data.error || 'SERVO UNRESPONSIVE';
+                ui.setHeaderAlert(errMsg);
+                if (drawerDisplayEl) {
+                    drawerDisplayEl.innerText = errMsg;
+                    drawerDisplayEl.style.color = '#ff3344';
+                }
             } else {
                 if (data.at_limit && data.message && data.message.includes('limit reached')) {
                     ui.setHeaderAlert(data.message.toUpperCase());
                 }
             }
         })
-        .catch(() => ui.setHeaderAlert('NETWORK ERROR'));
+        .catch(() => {
+            ui.setHeaderAlert('NETWORK ERROR');
+            if (drawerDisplayEl) {
+                drawerDisplayEl.innerText = 'NETWORK ERROR';
+                drawerDisplayEl.style.color = '#ff3344';
+            }
+        });
 }
 
 export function sendSliderMove(targetVal) {
     const displayEl = document.getElementById('sliderValDisplay');
+    const drawerDisplayEl = document.getElementById('drawerSliderValDisplay');
     if (displayEl) {
         displayEl.innerText = targetVal + ' ticks (SENDING...)';
         displayEl.style.color = '#f8d800';
+    }
+    if (drawerDisplayEl) {
+        drawerDisplayEl.innerText = `Gantry: ${targetVal} ticks (SENDING...)`;
+        drawerDisplayEl.style.color = '#f8d800';
     }
     api.sendSliderMove(targetVal)
         .then(async r => {
             const data = await r.json().catch(() => ({}));
             if (!r.ok || data.status === 'error') {
-                ui.setHeaderAlert(data.message || data.error || 'GANTRY UNRESPONSIVE');
+                const errMsg = data.detail || data.message || data.error || 'GANTRY UNRESPONSIVE';
+                ui.setHeaderAlert(errMsg);
+                if (drawerDisplayEl) {
+                    drawerDisplayEl.innerText = errMsg;
+                    drawerDisplayEl.style.color = '#ff3344';
+                }
             }
         })
-        .catch(() => ui.setHeaderAlert('NETWORK ERROR'));
+        .catch(() => {
+            ui.setHeaderAlert('NETWORK ERROR');
+            if (drawerDisplayEl) {
+                drawerDisplayEl.innerText = 'NETWORK ERROR';
+                drawerDisplayEl.style.color = '#ff3344';
+            }
+        });
 }
 
 export function nudgeSlider(delta) {
@@ -138,20 +171,36 @@ export function nudgeSlider(delta) {
 
 export function syncGantryPosition(pos) {
     const displayEl = document.getElementById('sliderValDisplay');
+    const drawerDisplayEl = document.getElementById('drawerSliderValDisplay');
     if (displayEl) {
         displayEl.innerText = pos + ' ticks (SYNCING...)';
         displayEl.style.color = '#f8d800';
+    }
+    if (drawerDisplayEl) {
+        drawerDisplayEl.innerText = `Gantry: ${pos} ticks (SYNCING...)`;
+        drawerDisplayEl.style.color = '#f8d800';
     }
     api.sendSyncPosition(8, pos)
         .then(async r => {
             const data = await r.json().catch(() => ({}));
             if (!r.ok || data.status === 'error') {
-                ui.setHeaderAlert(data.message || data.error || 'SYNC FAILED');
+                const errMsg = data.detail || data.message || data.error || 'SYNC FAILED';
+                ui.setHeaderAlert(errMsg);
+                if (drawerDisplayEl) {
+                    drawerDisplayEl.innerText = errMsg;
+                    drawerDisplayEl.style.color = '#ff3344';
+                }
             } else {
                 setCurrentVerifiedPos(pos);
             }
         })
-        .catch(() => ui.setHeaderAlert('NETWORK ERROR'));
+        .catch(() => {
+            ui.setHeaderAlert('NETWORK ERROR');
+            if (drawerDisplayEl) {
+                drawerDisplayEl.innerText = 'NETWORK ERROR';
+                drawerDisplayEl.style.color = '#ff3344';
+            }
+        });
 }
 
 export function moveGantryMaxLeft() {
@@ -1050,75 +1099,84 @@ export function fetchAndRenderAppsCatalog() {
 }
 
 export function pollTelemetry() {
-    if (isPollingInProgress) return;
+    const now = Date.now();
+    if (isPollingInProgress && (now - lastPollStartTime < 4000)) return;
     setIsPollingInProgress(true);
+    lastPollStartTime = now;
 
-    api.fetchStatus()
-        .then(r => {
-            if (!r.ok) {
+    try {
+        api.fetchStatus()
+            .then(r => {
+                if (!r || !r.ok) {
+                    setIsFollowerRunning(false);
+                    setIsLeaderRunning(false);
+                    ui.renderButtonStates();
+                    return null;
+                }
+                return r.json().catch(() => null);
+            })
+            .then(data => {
+                if (data) {
+                    ui.updateTelemetryUI(data);
+
+                    const amApps = (data.hardware_telemetry && data.hardware_telemetry.apps) || data.apps;
+                    if (Array.isArray(amApps) && amApps.length > 0) {
+                        ui.renderDynamicAppLauncher(amApps, handleAppCardClick);
+                    } else if (!registeredAppsList || registeredAppsList.length === 0) {
+                        fetchAndRenderAppsCatalog();
+                    }
+
+                    const lData = data.listener;
+                    if (lData) {
+                        const curState = lData.state;
+                        const lastTrack = lData.last_analyzed_track;
+                        const prevListeningState = previousListenerState;
+                        previousListenerState = curState;
+
+                        const completedByStateTransition = (prevListeningState === 'ANALYZING' && curState === 'IDLE');
+                        let hasNewTrack = false;
+                        if (lastTrack && typeof lastTrack.timestamp === 'number') {
+                            if (lastTrack.timestamp > lastHandledAnalysisTimestamp) {
+                                hasNewTrack = true;
+                            }
+                        }
+
+                        if (completedByStateTransition || hasNewTrack) {
+                            if (hasNewTrack) {
+                                lastHandledAnalysisTimestamp = lastTrack.timestamp;
+                            }
+                            let newTrackId = undefined;
+                            if (lastTrack && typeof lastTrack.track_id === 'string') {
+                                newTrackId = lastTrack.track_id;
+                            }
+                            console.log(`[BeatBandit] Live update: Mac analysis finished (${newTrackId})`);
+                            fetchBeatBanditTracks(newTrackId);
+                            if (lastTrack && typeof lastTrack.title === 'string' && lastTrack.title.length > 0) {
+                                ui.setHeaderAlert('READY: ' + lastTrack.title.toUpperCase());
+                            }
+                        }
+                    }
+
+                    if (currentAppsMode === 'presets' || isClackPoseRunning) {
+                        fetchPresetsList(false);
+                    }
+                }
+            })
+            .catch(err => {
+                console.debug('[Telemetry Poll Exception]', err);
                 setIsFollowerRunning(false);
                 setIsLeaderRunning(false);
                 ui.renderButtonStates();
-                return null;
-            }
-            return r.json();
-        })
-        .then(data => {
-            if (data) {
-                ui.updateTelemetryUI(data);
-
-                const amApps = (data.hardware_telemetry && data.hardware_telemetry.apps) || data.apps;
-                if (Array.isArray(amApps) && amApps.length > 0) {
-                    ui.renderDynamicAppLauncher(amApps, handleAppCardClick);
-                } else if (!registeredAppsList || registeredAppsList.length === 0) {
-                    fetchAndRenderAppsCatalog();
-                }
-
-                const lData = data.listener;
-                if (lData) {
-                    const curState = lData.state;
-                    const lastTrack = lData.last_analyzed_track;
-                    const prevListeningState = previousListenerState;
-                    previousListenerState = curState;
-
-                    const completedByStateTransition = (prevListeningState === 'ANALYZING' && curState === 'IDLE');
-                    let hasNewTrack = false;
-                    if (lastTrack && typeof lastTrack.timestamp === 'number') {
-                        if (lastTrack.timestamp > lastHandledAnalysisTimestamp) {
-                            hasNewTrack = true;
-                        }
-                    }
-
-                    if (completedByStateTransition || hasNewTrack) {
-                        if (hasNewTrack) {
-                            lastHandledAnalysisTimestamp = lastTrack.timestamp;
-                        }
-                        let newTrackId = undefined;
-                        if (lastTrack && typeof lastTrack.track_id === 'string') {
-                            newTrackId = lastTrack.track_id;
-                        }
-                        console.log(`[BeatBandit] Live update: Mac analysis finished (${newTrackId})`);
-                        fetchBeatBanditTracks(newTrackId);
-                        if (lastTrack && typeof lastTrack.title === 'string' && lastTrack.title.length > 0) {
-                            ui.setHeaderAlert('READY: ' + lastTrack.title.toUpperCase());
-                        }
-                    }
-                }
-
-                if (currentAppsMode === 'presets' || isClackPoseRunning) {
-                    fetchPresetsList(false);
-                }
-            }
-        })
-        .catch(() => {
-            setIsFollowerRunning(false);
-            setIsLeaderRunning(false);
-            ui.renderButtonStates();
-        })
-        .finally(() => {
-            setIsPollingInProgress(false);
-            setTimeout(pollTelemetry, 350);
-        });
+            })
+            .finally(() => {
+                setIsPollingInProgress(false);
+                setTimeout(pollTelemetry, 350);
+            });
+    } catch (err) {
+        console.error('[Telemetry Poll Synchronous Error]', err);
+        setIsPollingInProgress(false);
+        setTimeout(pollTelemetry, 1000);
+    }
 }
 
 export function handleAppCardClick(app) {
@@ -1246,21 +1304,7 @@ function bindEventListeners() {
     if (dLeaderBtn) dLeaderBtn.addEventListener('click', () => toggleMacLeader());
     if (dFollowerBtn) dFollowerBtn.addEventListener('click', () => toggleFollower());
 
-    // 3. Navigation Rail (Backward Compatibility)
-    const railGantry = document.getElementById('railBtnGantry');
-    const railControls = document.getElementById('railBtnControls');
-    const railApps = document.getElementById('railBtnApps');
-    const railPower = document.getElementById('railBtnPower');
-
-    if (railGantry) railGantry.addEventListener('click', () => ui.switchTab('gantry'));
-    if (railControls) railControls.addEventListener('click', () => ui.switchTab('controls'));
-    if (railApps) railApps.addEventListener('click', () => {
-        ui.switchTab('apps');
-        ui.openAppsSubView('launcher');
-    });
-    if (railPower) railPower.addEventListener('click', () => ui.switchTab('power'));
-
-    // 4. Tab 1: Gantry & Pedestal (Tab Mode)
+    // 3. Tab 1: Gantry & Pedestal (Tab Mode)
     const pedLeft = document.getElementById('pedestalLeftBtn');
     const pedRight = document.getElementById('pedestalRightBtn');
     const gStepLeft = document.getElementById('gantryStepLeftBtn');

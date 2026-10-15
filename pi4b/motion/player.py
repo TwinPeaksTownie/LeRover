@@ -16,12 +16,15 @@ from typing import Dict, Any, Optional, List, Callable
 import numpy as np
 
 try:
-    from choreography_compiler import ROM_POSES, load_dance_presets, load_choreography_probabilities
+    from pi4b.motion.compiler import ROM_POSES, load_dance_presets, load_choreography_probabilities
 except ImportError:
-    import os
-    import sys
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from choreography_compiler import ROM_POSES, load_dance_presets, load_choreography_probabilities
+    try:
+        from motion.compiler import ROM_POSES, load_dance_presets, load_choreography_probabilities
+    except ImportError:
+        import os
+        import sys
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from compiler import ROM_POSES, load_dance_presets, load_choreography_probabilities
 
 logger = logging.getLogger("so101.choreography_player")
 
@@ -202,13 +205,15 @@ class ChoreographyPlayer:
             if hasattr(self.backend, "set_aux_torque"):
                 try:
                     self.backend.set_aux_torque(7, True)
+                    self.backend.set_aux_torque(8, True)
                 except Exception as ex:
-                    logger.debug(f"Aux 7 torque enable warning: {ex}")
+                    logger.debug(f"Aux 7/8 torque enable warning: {ex}")
             elif hasattr(self.backend, "ctrl") and self.backend.ctrl:
                 try:
                     self.backend.ctrl.set_torque(7, True)
+                    self.backend.ctrl.set_torque(8, True)
                 except Exception as ex:
-                    logger.debug(f"Ctrl 7 torque enable warning: {ex}")
+                    logger.debug(f"Ctrl 7/8 torque enable warning: {ex}")
 
             # Smooth lead-in ramp: interpolate from physical current angles to canonical stand pose
             lead_in_sec = 0.75
@@ -219,8 +224,46 @@ class ChoreographyPlayer:
                     self.backend.interpolate_arm_norm(base_home_rom, duration=lead_in_sec, steps=25)
                 except Exception as interp_ex:
                     logger.debug(f"Lead-in interpolation warning: {interp_ex}")
-            elif hasattr(self.backend, "dispatch_dance_frame"):
-                self.backend.dispatch_dance_frame(base_home_rom, s7_rom=50.0, s8_goal=50.0, s8_is_rom=True)
+
+            # Gantry (S8) & Pedestal (S7) center alignment check
+            # The robot must start and end at center (50% ROM). If already there, don't wait.
+            gantry_speed = 500
+            wait_for_gantry_sec = 0.0
+
+            if hasattr(self.backend, "follower_config") and "gantry_8" in self.backend.follower_config:
+                rmin = float(self.backend.follower_config["gantry_8"]["range_min"])
+                rmax = float(self.backend.follower_config["gantry_8"]["range_max"])
+                center_ticks = (rmin + rmax) / 2.0
+                cur_ticks = center_ticks
+                if hasattr(self.backend, "servos") and 8 in self.backend.servos and self.backend.servos[8]["raw"] is not None:
+                    cur_ticks = float(self.backend.servos[8]["raw"])
+                elif hasattr(self.backend, "_gantry_pos"):
+                    cur_ticks = float(self.backend._gantry_pos)
+
+                tick_delta = abs(cur_ticks - center_ticks)
+                if tick_delta > 35.0:
+                    wait_for_gantry_sec = tick_delta / float(gantry_speed)
+
+            if hasattr(self.backend, "dispatch_dance_frame"):
+                try:
+                    self.backend.dispatch_dance_frame(
+                        base_home_rom,
+                        s7_rom=50.0,
+                        s8_goal=50.0,
+                        s8_is_rom=True,
+                        s8_speed=gantry_speed
+                    )
+                except Exception as ex:
+                    logger.debug(f"Center frame dispatch warning: {ex}")
+
+            # If gantry was not already at center, wait for it to reach center before starting audio
+            if wait_for_gantry_sec > 0.0:
+                logger.info(f"Centering gantry before starting playback (waiting {wait_for_gantry_sec:.2f}s)...")
+                t_end = time.time() + min(wait_for_gantry_sec, 6.0)
+                while time.time() < t_end and not self._stop_event.is_set():
+                    time.sleep(0.05)
+            elif lead_in_sec > 0.0:
+                time.sleep(min(0.2, lead_in_sec))
 
             if self.on_start_audio_callback:
                 self.on_start_audio_callback()
