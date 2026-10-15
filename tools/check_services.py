@@ -12,7 +12,7 @@ def main():
     print("Connecting to Pi to check services...")
     client = get_ssh_client()
     
-    cmd = "journalctl -u joycon-service.service -u app-manager.service -u backend.service -n 50 --no-pager"
+    cmd = "journalctl -u joycon-service.service -u backend.service -u vosk-server.service -n 50 --no-pager"
     stdin, stdout, stderr = client.exec_command(cmd)
     
     print("\n--- SERVICE LOGS ---")

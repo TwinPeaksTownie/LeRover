@@ -19,7 +19,7 @@ def main():
         print("STDERR:", err.encode('ascii', 'ignore').decode('ascii'))
         
     print("Restarting services...")
-    client.exec_command("sudo systemctl restart joycon-service.service app-manager.service backend.service")
+    client.exec_command("sudo systemctl restart joycon-service.service backend.service")
     client.close()
 
 if __name__ == "__main__":

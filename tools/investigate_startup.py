@@ -7,7 +7,7 @@ from pi_utils.ssh import get_ssh_client
 def main():
     client = get_ssh_client()
     
-    services = ["backend.service", "joycon-service.service", "app-manager.service", "touchscreen.service"]
+    services = ["backend.service", "joycon-service.service", "vosk-server.service", "touchscreen.service"]
     for svc in services:
         print(f"\n================ {svc} ================")
         cmd = f"journalctl -u {svc} -n 100 --no-pager"

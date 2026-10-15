@@ -9,11 +9,11 @@ def main():
     
     # Restart the services
     print("Restarting services...")
-    client.exec_command("sudo systemctl restart joycon-service.service app-manager.service backend.service")
+    client.exec_command("sudo systemctl restart joycon-service.service backend.service")
     
     # Check status
     print("Checking status...")
-    cmd = "sudo systemctl status joycon-service.service app-manager.service backend.service --no-pager"
+    cmd = "sudo systemctl status joycon-service.service backend.service --no-pager"
     stdin, stdout, stderr = client.exec_command(cmd)
     
     print("\n--- SERVICE STATUS ---")
