@@ -1,3 +1,4 @@
+import logging
 import os
 import socket
 import time
@@ -6,6 +7,8 @@ from typing import Dict, Any
 import paramiko
 
 from .deployment_loader import load_deployment_config
+
+logger = logging.getLogger(__name__)
 
 def check_ssh_health(node: str = "pi4b") -> Dict[str, Any]:
     """Diagnoses SSH connectivity to the target node."""
