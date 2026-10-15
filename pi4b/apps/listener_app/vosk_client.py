@@ -82,41 +82,48 @@ class VoskStreamingSession:
                 data = json.loads(raw_msg)
                 self._msg_queue.put(data)
 
+                is_partial = False
+                text = ""
+
                 if "type" in data:
                     msg_type = str(data["type"])
-                    if msg_type == "final":
-                        if "text" in data:
-                            part = str(data["text"]).strip()
-                            if part:
-                                with self._lock:
-                                    self._complete_parts.append(part)
-                                    self._interim_transcript = ""
-                    elif msg_type == "final_result":
-                        if "text" in data:
-                            part = str(data["text"]).strip()
-                            with self._lock:
-                                self._authoritative_transcript = part
-                                self._final_result_event.set()
-                    elif msg_type == "partial":
-                        part = ""
-                        if "text" in data:
-                            part = str(data["text"]).strip()
-                        elif "partial" in data:
-                            part = str(data["partial"]).strip()
-                        if part:
-                            with self._lock:
-                                self._interim_transcript = part
-                elif "partial" in data:
-                    part = str(data["partial"]).strip()
-                    if part:
+                    if msg_type == "final_result":
+                        is_partial = False
+                        text = str(data["text"]).strip()
                         with self._lock:
-                            self._interim_transcript = part
-                elif "text" in data:
-                    part = str(data["text"]).strip()
-                    if part:
-                        with self._lock:
-                            self._authoritative_transcript = part
+                            self._authoritative_transcript = text
                             self._final_result_event.set()
+                        continue
+                    elif msg_type == "final":
+                        is_partial = False
+                        text = str(data["text"]).strip()
+                    elif msg_type == "partial":
+                        is_partial = True
+                        text = str(data["text"]).strip()
+                elif "partial" in data:
+                    partial_val = data["partial"]
+                    if isinstance(partial_val, bool):
+                        is_partial = partial_val
+                        text = str(data["text"]).strip()
+                    elif isinstance(partial_val, str):
+                        is_partial = True
+                        text = partial_val.strip()
+                elif "text" in data:
+                    is_partial = False
+                    text = str(data["text"]).strip()
+
+                if is_partial:
+                    if text:
+                        with self._lock:
+                            self._interim_transcript = text
+                else:
+                    if text:
+                        with self._lock:
+                            self._complete_parts.append(text)
+                            self._authoritative_transcript = text
+                            self._interim_transcript = ""
+                    with self._lock:
+                        self._final_result_event.set()
             except TimeoutError:
                 continue
             except Exception as e_rx:
@@ -144,7 +151,7 @@ class VoskStreamingSession:
         logger.info("Finalizing Vosk streaming session (drain timeout: %.2fs)...", timeout)
         if self.ws_client is not None:
             try:
-                self.ws_client.send(json.dumps({"type": "final"}))
+                self.ws_client.send("FINAL")
             except Exception as fe:
                 logger.debug("Failed sending final marker to Vosk: %s", fe)
 
@@ -166,11 +173,9 @@ class VoskStreamingSession:
 
         with self._lock:
             parts = [p for p in self._complete_parts if p]
-            if self._authoritative_transcript:
+            if self._authoritative_transcript and self._authoritative_transcript not in parts:
                 parts.append(self._authoritative_transcript)
             raw_text = " ".join(parts).strip()
-            # UNDER ZERO CIRCUMSTANCES DO WE FALL BACK TO _interim_transcript!
-            # Premature live guesses are discarded.
 
         cleaned = strip_hallucinated_the(raw_text)
         logger.info("Vosk streaming recognized authoritative raw: '%s' (cleaned: '%s')", raw_text, cleaned)

@@ -22,18 +22,20 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
 
 try:
-    import network_resolver
+    from pi4b.daemon import network_resolver
 except ImportError:
-    import sys
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import network_resolver
+    try:
+        from daemon import network_resolver
+    except ImportError:
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "daemon"))
+        import network_resolver
 
 logger = logging.getLogger("so101.beat_bandit_audio")
 
 
 def get_pi4b_sound_url() -> str:
-    pi4b_ip = network_resolver.get_pi4b_ip(prefer_port=8082)
-    return f"http://{pi4b_ip}:8082/api/play_sound"
+    return "http://127.0.0.1:8085/api/play_sound"
 
 
 def slice_wav_in_memory(wav_path: str, start_sec: float = 0.0, end_sec: Optional[float] = None) -> bytes:
@@ -165,30 +167,30 @@ class BeatBanditAudioClient:
         logger.info("BeatBanditAudioClient initialized to dispatch playback through Pi 4B daemon (driver=%s).", driver)
 
     def _get_daemon_sound_url(self) -> str:
-        try:
-            from network_resolver import get_pi4b_ip
-        except ImportError:
-            try:
-                from pi4b.network_resolver import get_pi4b_ip
-            except ImportError:
-                get_pi4b_ip = lambda prefer_port=8082: "127.0.0.1"
-        ip = get_pi4b_ip(prefer_port=8082)
-        return f"http://{ip}:8082/api/play_sound"
+        return "http://127.0.0.1:8085/api/play_sound"
 
     def prepare_track(self, wav_path: str, start_sec: float = 0.0, end_sec: Optional[float] = None) -> bool:
         """Validates track existence and pre-calculates start/end bounds before playback."""
         if not os.path.exists(wav_path):
             raise FileNotFoundError(f"Fail-Fast Error: Audio file not found for playback: {wav_path}")
 
-        self.active_wav_path = str(wav_path)
         self.current_start_sec = max(0.0, float(start_sec))
         self.current_end_sec = None
         if end_sec is not None and float(end_sec) > 0.0:
             self.current_end_sec = float(end_sec)
 
+        if self.current_start_sec > 0.0 or self.current_end_sec is not None:
+            raw_wav = slice_wav_in_memory(wav_path, start_sec=self.current_start_sec, end_sec=self.current_end_sec)
+            slice_path = self.library_dir / "_slice_preview.wav"
+            with open(slice_path, "wb") as f:
+                f.write(raw_wav)
+            self.active_wav_path = str(slice_path)
+        else:
+            self.active_wav_path = str(wav_path)
+
         self.playback_start_time = 0.0
         self._is_playing = False
-        logger.info("Audio track '%s' prepared for daemon playback.", wav_path)
+        logger.info("Audio track '%s' prepared for daemon playback.", self.active_wav_path)
         return True
 
     def start_playback(self) -> bool:
@@ -208,19 +210,6 @@ class BeatBanditAudioClient:
         self._is_playing = True
         logger.info("Track playback dispatched to Pi 4B daemon /api/play_sound: %s", self.active_wav_path)
         return True
-
-    def stop_playback(self) -> None:
-        """Stops active audio playback on Pi 4B daemon."""
-        url = self._get_daemon_sound_url()
-        payload = json.dumps({"action": "stop"}).encode("utf-8")
-        try:
-            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=2.0) as resp:
-                pass
-        except Exception as e:
-            logger.warning("Error stopping daemon audio: %s", e)
-        self._is_playing = False
-        self.playback_start_time = 0.0
 
     def get_audio_playback_time(self) -> float:
         """Returns current playback timestamp in seconds derived from start timestamp, or -1.0 if not playing."""
@@ -270,22 +259,13 @@ class BeatBanditAudioClient:
         return dest_path
 
     def dispatch_playback(self, wav_path: str, start_sec: float = 0.0, end_sec: Optional[float] = None) -> bool:
-        """Unified playback dispatch: prepares and starts in-process audio."""
-        try:
-            self.prepare_track(wav_path, start_sec=start_sec, end_sec=end_sec)
-            return self.start_playback()
-        except Exception as e:
-            logger.warning("In-process audio playback dispatch failed, falling back to HTTP: %s", e)
-            return dispatch_audio_to_pi4b(wav_path, start_sec=start_sec, end_sec=end_sec)
+        """Unified playback dispatch: prepares and starts audio."""
+        self.prepare_track(wav_path, start_sec=start_sec, end_sec=end_sec)
+        return self.start_playback()
 
     def stop_playback(self) -> bool:
-        """Immediately halts in-process audio and cleans up external daemon playback."""
-        try:
-            import pygame
-            if pygame.mixer.get_init() is not None:
-                pygame.mixer.music.stop()
-        except Exception as e:
-            logger.debug("Pygame audio stop notice: %s", e)
-        self._active_buf = None
+        """Immediately halts active audio playback on Pi 4B daemon."""
+        self._is_playing = False
+        self.playback_start_time = 0.0
         stop_pi4b_audio()
         return True

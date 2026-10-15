@@ -251,29 +251,62 @@ async def ws_handler(websocket):
             if isinstance(message, bytes):
                 if rec.AcceptWaveform(message):
                     res = json.loads(rec.Result())
-                    await websocket.send(json.dumps({"partial": False, "text": res.get("text", "")}))
+                    text = res["text"]
+                    await websocket.send(json.dumps({"partial": False, "type": "final", "text": text}))
                 else:
                     partial = json.loads(rec.PartialResult())
-                    await websocket.send(json.dumps({"partial": True, "text": partial.get("partial", "")}))
+                    p_text = partial["partial"]
+                    await websocket.send(json.dumps({"partial": True, "type": "partial", "text": p_text}))
             elif isinstance(message, str):
                 if message == "RESET":
                     rec = vosk.KaldiRecognizer(_model, CONFIG["sample_rate"])
                 elif message == "FINAL":
                     res = json.loads(rec.FinalResult())
-                    await websocket.send(json.dumps({"partial": False, "text": res.get("text", "")}))
+                    text = res["text"]
+                    await websocket.send(json.dumps({"partial": False, "type": "final_result", "text": text}))
                     break
+                elif message.startswith("{"):
+                    try:
+                        cmd = json.loads(message)
+                        is_final = False
+                        is_reset = False
+                        if "type" in cmd and cmd["type"] in ("final", "final_result"):
+                            is_final = True
+                        elif "eof" in cmd and cmd["eof"]:
+                            is_final = True
+                        elif "type" in cmd and cmd["type"] == "reset":
+                            is_reset = True
+
+                        if is_reset:
+                            rec = vosk.KaldiRecognizer(_model, CONFIG["sample_rate"])
+                        elif is_final:
+                            res = json.loads(rec.FinalResult())
+                            text = res["text"]
+                            await websocket.send(json.dumps({"partial": False, "type": "final_result", "text": text}))
+                            break
+                        else:
+                            logger.warning("Unrecognized WebSocket JSON command: %s", cmd)
+                    except json.JSONDecodeError as err:
+                        logger.warning("Malformed JSON received over WebSocket: %s (%s)", message, err)
+                else:
+                    logger.warning("Unrecognized WebSocket text message: %s", message)
     except websockets.exceptions.ConnectionClosed:
         logger.debug("Vosk WebSocket client disconnected normally.")
 
 
-def run_ws_server():
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
+async def _run_ws():
     ws_port = CONFIG["websocket_port"]
-    start_server = websockets.serve(ws_handler, "0.0.0.0", ws_port)
-    logger.info("Vosk WebSocket Streaming Server listening on ws://0.0.0.0:%d", ws_port)
-    loop.run_until_complete(start_server)
-    loop.run_forever()
+    async with websockets.serve(ws_handler, "0.0.0.0", ws_port):
+        logger.info("Vosk WebSocket Streaming Server listening on ws://0.0.0.0:%d", ws_port)
+        await asyncio.Future()
+
+
+def run_ws_server():
+    try:
+        asyncio.run(_run_ws())
+    except Exception as e:
+        logger.error("Vosk WebSocket server error: %s", e)
+
 
 
 def main():

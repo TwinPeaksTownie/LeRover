@@ -16,36 +16,62 @@ class DaemonApiClient:
         except Exception as e:
             logger.debug("API Client post error: %s", e)
 
+    MOTOR_NAME_TO_ID = {
+        "shoulder_pan": 1,
+        "shoulder_lift": 2,
+        "elbow_flex": 3,
+        "wrist_flex": 4,
+        "wrist_roll": 5,
+        "gripper": 6,
+        "aux_7": 7,
+        "gantry_8": 8,
+    }
+
     def set_arm_torque(self, enable: bool):
-        # We don't have a batch torque endpoint, so we just loop or we could add one.
-        # But for the player, it's just a startup step.
-        pass # Optional, could be implemented if really needed
+        self._post("/motor/torque", {"app_name": self.app_name, "enable": bool(enable)})
 
     def set_aux_torque(self, sid: int, enable: bool):
-        pass
+        self._post("/motor/torque", {"app_name": self.app_name, "servo_id": int(sid), "enable": bool(enable)})
 
     def interpolate_arm_norm(self, target_rom: dict, duration: float, steps: int = 25):
-        # For simplicity, just snap to it or do a simple client-side loop
-        step_time = duration / steps
-        for _ in range(steps):
-            self.dispatch_dance_frame(target_rom)
-            time.sleep(step_time)
-
-    def dispatch_dance_frame(self, arm_rom: dict, s7_rom: float = None, s8_goal: float = None, s8_is_rom: bool = False, s8_speed: int = 0):
-        # Translate the dictionary of motor IDs to a multi_servo command
         targets = {}
-        # Assuming arm_rom keys are '1', '2', etc. strings or ints
-        for k, v in arm_rom.items():
-            targets[int(k)] = float(v)
-        if s7_rom is not None:
-            targets[7] = float(s7_rom)
-        if s8_goal is not None:
-            targets[8] = float(s8_goal)
-
+        for k, v in target_rom.items():
+            sid = self.MOTOR_NAME_TO_ID[k] if k in self.MOTOR_NAME_TO_ID else int(k)
+            targets[sid] = float(v)
         self._post("/motor/multi_servo", {
             "app_name": self.app_name,
-            "targets": targets
+            "targets": targets,
+            "duration": float(duration)
         })
+        time.sleep(max(0.05, float(duration)))
+
+    def dispatch_dance_frame(self, arm_rom: dict, s7_rom: float = None, s8_goal: float = None, s8_is_rom: bool = False, s8_speed: int = 0):
+        targets = {}
+        for k, v in arm_rom.items():
+            sid = self.MOTOR_NAME_TO_ID[k] if k in self.MOTOR_NAME_TO_ID else int(k)
+            targets[sid] = float(v)
+        if s7_rom is not None:
+            targets[7] = float(s7_rom)
+
+        if targets:
+            self._post("/motor/multi_servo", {
+                "app_name": self.app_name,
+                "targets": targets
+            })
+
+        if s8_goal is not None:
+            if s8_is_rom:
+                self._post("/motor/servo", {
+                    "app_name": self.app_name,
+                    "servo_id": 8,
+                    "target": float(s8_goal)
+                })
+            else:
+                self._post("/motor/servo", {
+                    "app_name": self.app_name,
+                    "servo_id": 8,
+                    "ticks": int(s8_goal)
+                })
 
 def dispatch_audio_event(kind: str = "incorrect", wav_path: str = None, stop_previous: bool = True, delay_sec: float = 0.0) -> float:
     try:

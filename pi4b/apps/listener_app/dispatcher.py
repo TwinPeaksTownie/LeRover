@@ -82,39 +82,38 @@ class ActionDispatcher:
         logger.info("Using embedded default posture presets: %s", list(DEFAULT_POSTURES.keys()))
         return dict(DEFAULT_POSTURES)
 
-    def _post(self, endpoint: str, data: dict, timeout: float = 1.0) -> Optional[dict]:
-        try:
-            payload = json.dumps(data).encode("utf-8")
-            req = urllib.request.Request(
-                f"{self.api_base}{endpoint}",
-                data=payload,
-                headers={"Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                if resp.status == 200:
-                    return json.loads(resp.read().decode("utf-8"))
-        except Exception as e:
-            logger.warning("POST %s failed: %s", endpoint, e)
-        return None
+    def _post(self, endpoint: str, data: dict, timeout: float = 3.0) -> dict:
+        payload = json.dumps(data).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.api_base}{endpoint}",
+            data=payload,
+            headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"POST {endpoint} returned HTTP status {resp.status}")
+            return json.loads(resp.read().decode("utf-8"))
 
-    def _get(self, endpoint: str, timeout: float = 1.0) -> Optional[dict]:
-        try:
-            req = urllib.request.Request(f"{self.api_base}{endpoint}")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                if resp.status == 200:
-                    return json.loads(resp.read().decode("utf-8"))
-        except Exception as e:
-            logger.debug("GET %s failed: %s", endpoint, e)
-        return None
+    def _get(self, endpoint: str, timeout: float = 2.0) -> dict:
+        req = urllib.request.Request(f"{self.api_base}{endpoint}")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"GET {endpoint} returned HTTP status {resp.status}")
+            return json.loads(resp.read().decode("utf-8"))
 
     def execute_posture(self, action: str, app=None) -> bool:
         """Interpolates arm servos smoothly to the target posture using the daemon API."""
         if action not in self.postures:
-            logger.error("Unknown posture action '%s'. Known: %s", action, list(self.postures.keys()))
-            return False
+            raise KeyError(f"Unsupported posture action '{action}'. Known: {list(self.postures.keys())}")
 
         target_norm = self.postures[action]
         logger.info("Executing posture '%s' -> %s", action, target_norm)
+
+        # 1. Ensure arm torque is enabled prior to trajectory interpolation
+        self._post("/motor/torque", {
+            "app_name": "listener_app",
+            "enable": True
+        })
 
         acc = int(self.config["motion"]["acceleration"])
         self._post("/motor/multi_servo", {
@@ -128,12 +127,19 @@ class ActionDispatcher:
         time.sleep(self.interp_dur)
 
         if action == "play_dead":
+            # Immediately release arm torque upon reaching dead posture, then play chime
+            self._post("/motor/torque", {
+                "app_name": "listener_app",
+                "enable": False
+            })
             if app is not None:
-                app.action_taken = "Playing dead"
+                app.action_taken = "Playing dead (torque relaxed)"
             self.play_chime("play_dead")
+            logger.info("💀 'play_dead' posture reached and arm torque relaxed.")
         else:
             if app is not None:
                 app.action_taken = f"Moved to {action}"
+            self.play_chime("commit")
 
         return True
 
