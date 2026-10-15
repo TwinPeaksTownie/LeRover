@@ -19,6 +19,26 @@ class SpeedCommand(BaseModel):
     app_name: str
     delta: int
 
+class TorqueCommand(BaseModel):
+    app_name: str
+    enable: bool
+    servo_id: Optional[int] = None
+
+@router.post("/torque")
+async def set_torque(cmd: TorqueCommand, request: Request):
+    app_manager = request.app.state.app_manager
+    backend = request.app.state.backend
+    
+    if not app_manager.has_control(cmd.app_name):
+        raise HTTPException(status_code=403, detail="App does not have control lock")
+        
+    if cmd.servo_id is not None:
+        success = backend.set_servo_torque(cmd.servo_id, cmd.enable)
+    else:
+        success = backend.set_arm_torque(cmd.enable)
+        
+    return {"status": "ok" if success else "error"}
+
 @router.post("/drive")
 async def set_drive(cmd: DriveCommand, request: Request):
     app_manager = request.app.state.app_manager
@@ -113,6 +133,10 @@ async def get_telemetry(request: Request):
         "servos": s_tel
     }
 
+    bb_status = None
+    if hasattr(request.app.state, "beat_bandit_app") and request.app.state.beat_bandit_app is not None:
+        bb_status = request.app.state.beat_bandit_app.get_status()
+
     return {
         "backend_online": True,
         "robot_ready": robot_ready,
@@ -122,7 +146,8 @@ async def get_telemetry(request: Request):
         "vosk_ready": getattr(request.app.state, "vosk_ready", False),
         "power": power,
         "hardware_telemetry": hardware_telemetry,
-        "active_app": request.app.state.app_manager.active_app
+        "active_app": request.app.state.app_manager.active_app,
+        "beat_bandit": bb_status,
     }
 
 @router.get("/status")

@@ -50,6 +50,6 @@ def resolve_remote_path(rel_or_abs_path: str, node_cfg: Dict[str, Any]) -> Tuple
         else:
             remote_path = remote_base
     else:
-        remote_path = posixpath.join(node_cfg["remote_base_dir"], "aux_servo_interface", rel_path)
+        remote_path = posixpath.join(node_cfg["remote_base_dir"], "refactored_rover", rel_path)
 
     return local_abs, remote_path

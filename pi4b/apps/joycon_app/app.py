@@ -62,6 +62,10 @@ class TeleopApp:
         self.current_y = 0.0
         self.btn_r = False
         self.btn_zr = False
+        self.prev_btn_r = False
+        self.prev_btn_zr = False
+        self.last_pedestal_step_time = 0.0
+        self.pedestal_cooldown = 0.4
         self.running = False
         self.last_drive_send = 0.0
         self.neutral_sent = False
@@ -127,12 +131,11 @@ class TeleopApp:
     def process_drive_logic(self):
         now = time.time()
         x_norm = self.current_x - self.x_offset
-        y_norm = self.current_y - self.y_offset
+        # Stick Y is intentionally disabled across all modes due to Joy-Con vertical drift
+        y_norm = 0.0
 
         if abs(x_norm) < self.deadzone:
             x_norm = 0.0
-        if abs(y_norm) < self.deadzone:
-            y_norm = 0.0
 
         if self.mode == "ROVER":
             # Explicit Architecture:
@@ -160,21 +163,27 @@ class TeleopApp:
                     self.neutral_sent = True
                     self.last_drive_send = now
         else:
-            # AUX Mode: control servos 7 (pedestal) and 8 (gantry) via stick X and Y
+            # AUX Mode:
+            # - Stick X = Gantry (servo 8) travel left/right
+            # - R Button Click = Pedestal (servo 7) step clockwise / right
+            # - ZR Button Click = Pedestal (servo 7) step counter-clockwise / left
             if (now - self.last_aux_action_time) > 0.08:
-                moved = False
-                if y_norm != 0.0:
-                    self.gantry_target = max(self.gantry_min, min(self.gantry_max, self.gantry_target + (y_norm * self.gantry_step)))
-                    self._post("/motor/servo", {"app_name": APP_NAME, "servo_id": 8, "target": round(self.gantry_target, 1)})
-                    moved = True
-
                 if x_norm != 0.0:
-                    self.pedestal_target = max(self.pedestal_min, min(self.pedestal_max, self.pedestal_target + (x_norm * self.pedestal_step)))
-                    self._post("/motor/servo", {"app_name": APP_NAME, "servo_id": 7, "target": round(self.pedestal_target, 1)})
-                    moved = True
-
-                if moved:
+                    self.gantry_target = max(self.gantry_min, min(self.gantry_max, self.gantry_target + (x_norm * self.gantry_step)))
+                    self._post("/motor/servo", {"app_name": APP_NAME, "servo_id": 8, "target": round(self.gantry_target, 1)})
                     self.last_aux_action_time = now
+
+            r_click = self.btn_r and not self.prev_btn_r
+            zr_click = self.btn_zr and not self.prev_btn_zr
+
+            if r_click and not self.btn_zr:
+                if (now - self.last_pedestal_step_time) >= self.pedestal_cooldown:
+                    self.last_pedestal_step_time = now
+                    self._post("/pedestal_step", {"app_name": APP_NAME, "direction": "right"})
+            elif zr_click and not self.btn_r:
+                if (now - self.last_pedestal_step_time) >= self.pedestal_cooldown:
+                    self.last_pedestal_step_time = now
+                    self._post("/pedestal_step", {"app_name": APP_NAME, "direction": "left"})
 
     def process_report(self, report: dict):
         now = time.time()
@@ -211,6 +220,8 @@ class TeleopApp:
                 self.prev_buttons[name] = pressed
 
         self.process_drive_logic()
+        self.prev_btn_r = self.btn_r
+        self.prev_btn_zr = self.btn_zr
 
     def shutdown(self):
         self.running = False

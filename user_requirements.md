@@ -17,7 +17,7 @@ The system relies on a universal "Keyboard Interrupt" (SIGINT) equivalent to gra
 ## 4. App-Specific Gestures and Scoped Configurations
 * Gestures specific to an app must be evaluated by the app itself, not the daemon.
 * Configuration files defining these gestures (e.g., `gestures.json`) must reside exclusively inside the specific app's directory (e.g., `apps/joycon_app/`), not in a global config folder.
-* **joycon_app**: "B Click" drops the `is_armed` flag to False, triggering a damped stop and entering AUX mode to await D-pad commands for gantry/pedestal.
+* **joycon_app**: "B Click" drops the `is_armed` flag to False, triggering a damped stop and entering AUX mode (Stick X controls Gantry travel, R and ZR control Pedestal rotation; Stick Y is completely disabled across all modes for Joy-Con drift immunity).
 * **listener_app**: D-pad commands map to menu selection and voice posture execution.
 
 ## 5. Encapsulated App Logic (The Piranha Pose UX)

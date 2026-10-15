@@ -32,7 +32,7 @@
     "gantry_step_pct": 5.0,
     "gantry_min_pct": 0.0,
     "gantry_max_pct": 100.0,
-    "pedestal_step_pct": 5.0,
+    "pedestal_step_pct": 12.5,
     "pedestal_min_pct": 0.0,
     "pedestal_max_pct": 100.0,
     "aux_lock_duration_sec": 0.6

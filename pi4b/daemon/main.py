@@ -2,7 +2,7 @@ import logging
 import os
 import subprocess
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from contextlib import asynccontextmanager
 
 from .backend import RobotBackend
@@ -76,6 +76,10 @@ app.include_router(motors.router, prefix="/api")
 app.include_router(apps.router, prefix="/api")
 app.include_router(system.router, prefix="/api")
 app.include_router(media.router, prefix="/api")
+
+@app.post("/api/arm/torque")
+async def api_arm_torque(cmd: motors.TorqueCommand, request: Request):
+    return await motors.set_torque(cmd, request)
 
 if __name__ == "__main__":
     import argparse

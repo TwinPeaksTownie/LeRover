@@ -6,6 +6,8 @@ import logging
 import urllib.request
 import json
 
+from pi4b.media.audio_player import get_audio_file, play_audio
+
 router = APIRouter()
 
 @router.post("/vosk/start")
@@ -41,30 +43,29 @@ async def step_pedestal(cmd: PedestalStepRequest, request: Request):
     if not app_manager.has_control(cmd.app_name):
         raise HTTPException(status_code=403, detail="App does not have control lock")
 
-    s_tel = backend.get_servo_telemetry()
-    s7 = s_tel["servos"][7]
-    curr_norm = s7["normalized"] if s7["normalized"] is not None else 50.0
+    if not cmd.direction:
+        raise HTTPException(status_code=400, detail="Missing required 'direction' parameter ('left' or 'right')")
 
-    step_pct = 12.5  # 12.5% step (1/8th of span)
-    if cmd.direction == "left":
-        target = max(0.0, curr_norm - step_pct)
-    elif cmd.direction == "right":
-        target = min(100.0, curr_norm + step_pct)
-    elif cmd.ticks is not None:
-        rmin = backend.follower_config["aux_7"]["range_min"]
-        rmax = backend.follower_config["aux_7"]["range_max"]
-        span = float(abs(rmax - rmin))
-        target = max(0.0, min(100.0, curr_norm + (cmd.ticks / span * 100.0)))
-    else:
-        target = curr_norm
+    direction = cmd.direction.lower()
+    ok, moved, msg, target_pct, at_limit = backend.step_pedestal_preset(direction)
+    if not ok:
+        raise HTTPException(status_code=500, detail=msg)
 
-    success = backend.set_servo_target(7, target)
-    at_limit = (target <= 0.0 or target >= 100.0)
+    if not moved and at_limit:
+        wav = get_audio_file("incorrect")
+        if wav:
+            play_audio(wav)
+    elif moved:
+        wav = get_audio_file("smw_pipe")
+        if wav:
+            play_audio(wav)
+
     return {
-        "status": "ok" if success else "error",
-        "target": target,
+        "status": "ok",
+        "target": target_pct,
+        "moved": moved,
         "at_limit": at_limit,
-        "message": "limit reached" if at_limit else "stepped"
+        "message": msg
     }
 
 class SyncPositionRequest(BaseModel):
