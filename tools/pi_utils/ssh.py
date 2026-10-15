@@ -5,7 +5,7 @@ from typing import Dict, Any
 
 import paramiko
 
-from .config import load_deployment_config
+from .deployment_loader import load_deployment_config
 
 def check_ssh_health(node: str = "pi4b") -> Dict[str, Any]:
     """Diagnoses SSH connectivity to the target node."""

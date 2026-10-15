@@ -4,7 +4,7 @@ import hashlib
 from typing import Dict, List, Optional, Tuple, Any
 import paramiko
 
-from .config import load_deployment_config, resolve_remote_path, REPO_ROOT
+from .deployment_loader import load_deployment_config, resolve_remote_path, REPO_ROOT
 from .ssh import get_ssh_client, sftp_mkdir_p
 from .services import restart_services
 

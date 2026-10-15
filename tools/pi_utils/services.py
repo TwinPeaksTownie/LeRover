@@ -1,6 +1,6 @@
 from typing import Dict, List, Any
 import paramiko
-from .config import load_deployment_config
+from .deployment_loader import load_deployment_config
 
 def restart_services(client: paramiko.SSHClient, node: str, restart_service_arg: str, deployed_files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Restarts specified services and checks their status and journalctl logs."""
