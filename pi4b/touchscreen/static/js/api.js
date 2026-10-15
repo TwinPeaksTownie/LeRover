@@ -237,7 +237,7 @@ export function sendArmTorque(enable) {
     return safeFetch('/api/arm/torque', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enable })
+        body: JSON.stringify({ app_name: 'ui', enable })
     }, 2000);
 }
 

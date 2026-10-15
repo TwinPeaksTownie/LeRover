@@ -755,56 +755,12 @@ export function renderDynamicAppLauncher(appsList, onCardClick) {
     if (!Array.isArray(appsList) || appsList.length === 0) return;
     setRegisteredAppsList(appsList);
 
-    // 1. Render Carousel (Primary 4" Touch Interface)
+    // Render Carousel (Primary 4" Touch Interface)
     renderAppCarousel(appsList, currentCarouselIndex, onCardClick);
-
-    // 2. Render Compatibility Grid Container (if present)
-    const container = document.getElementById('appsGridContainer');
-    if (!container) return;
-
-    container.innerHTML = '';
-    appsList.forEach(app => {
-        const card = document.createElement('button');
-        card.className = 'app-card' + (app.is_running ? ' running' : '');
-        card.id = 'appCard_' + app.name;
-        card.dataset.app = app.name;
-
-        const iconSpan = document.createElement('span');
-        iconSpan.className = 'app-card-icon';
-        iconSpan.innerText = app.icon || '🤖';
-
-        const infoDiv = document.createElement('div');
-        infoDiv.className = 'app-card-info';
-
-        const titleDiv = document.createElement('div');
-        titleDiv.className = 'app-card-title';
-        titleDiv.innerText = app.title || app.name;
-
-        const descDiv = document.createElement('div');
-        descDiv.className = 'app-card-desc';
-        descDiv.innerText = app.description || '';
-
-        infoDiv.appendChild(titleDiv);
-        infoDiv.appendChild(descDiv);
-
-        const badge = document.createElement('span');
-        badge.className = 'app-card-badge';
-        badge.innerText = app.is_running ? 'RUNNING' : 'IDLE';
-
-        card.appendChild(iconSpan);
-        card.appendChild(infoDiv);
-        card.appendChild(badge);
-
-        if (typeof onCardClick === 'function') {
-            card.addEventListener('click', () => onCardClick(app));
-        }
-        container.appendChild(card);
-    });
 }
 
 export function switchTab(tabId) {
     try { localStorage.setItem('active_tab', tabId); } catch(e) { console.debug('[UI Catch]', e); }
-    document.querySelectorAll('.rail-btn').forEach(btn => btn.classList.remove('active'));
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
 
     const bPower = document.getElementById('topBtnPower');
@@ -814,35 +770,27 @@ export function switchTab(tabId) {
     }
 
     if (tabId === 'gantry') {
-        const b = document.getElementById('railBtnGantry');
         const p = document.getElementById('panelGantry');
-        if (b) b.classList.add('active');
         if (p) p.classList.add('active');
         updateBreadcrumbs([
             { name: 'APPS', action: () => { switchTab('apps'); openAppsSubView('launcher'); } },
             { name: 'GANTRY', action: null }
         ]);
     } else if (tabId === 'controls') {
-        const b = document.getElementById('railBtnControls');
         const p = document.getElementById('panelControls');
-        if (b) b.classList.add('active');
         if (p) p.classList.add('active');
         updateBreadcrumbs([
             { name: 'APPS', action: () => { switchTab('apps'); openAppsSubView('launcher'); } },
             { name: 'CONTROLS', action: null }
         ]);
     } else if (tabId === 'apps') {
-        const b = document.getElementById('railBtnApps');
         const p = document.getElementById('panelApps');
-        if (b) b.classList.add('active');
         if (p) p.classList.add('active');
         updateBreadcrumbs([
             { name: 'APPS', action: () => openAppsSubView('launcher') }
         ]);
     } else if (tabId === 'power') {
-        const b = document.getElementById('railBtnPower');
         const p = document.getElementById('panelPower');
-        if (b) b.classList.add('active');
         if (p) p.classList.add('active');
         updateBreadcrumbs([
             { name: 'APPS', action: () => { switchTab('apps'); openAppsSubView('launcher'); } },
@@ -1308,36 +1256,40 @@ export function updateTelemetryUI(data) {
     }
 
     // Populate Servo Readouts (1-8)
-    for (let i = 1; i <= 8; i++) {
-        const s = servos[i] || {};
-        const el = document.getElementById('telemServo' + i);
-        let valText = '--';
-        let valColor = '#666';
+    if (servoDict) {
+        for (let i = 1; i <= 8; i++) {
+            const s = servoDict[i];
+            const el = document.getElementById('telemServo' + i);
+            let valText = '--';
+            let valColor = '#666';
 
-        if (i <= 6) {
-            const norm = (s.normalized !== undefined && s.normalized !== null) ? s.normalized : s.norm;
-            if (norm !== undefined && norm !== null) {
-                let dispPct = Number(norm);
-                if (i <= 5) {
-                    dispPct = (dispPct + 100) / 2.0;
+            if (s) {
+                if (i <= 6) {
+                    const norm = (s.normalized !== undefined && s.normalized !== null) ? s.normalized : s.norm;
+                    if (norm !== undefined && norm !== null) {
+                        let dispPct = Number(norm);
+                        if (i <= 5) {
+                            dispPct = (dispPct + 100) / 2.0;
+                        }
+                        dispPct = Math.max(0, Math.min(100, dispPct));
+                        valText = dispPct.toFixed(0) + '%';
+                        valColor = (i === 6) ? '#ff00cc' : '#00ff66';
+                    }
+                } else if (i === 7) {
+                    const deg = (s.deg !== undefined && s.deg !== null) ? s.deg : '--';
+                    const sign = Number(deg) > 0 ? '+' : '';
+                    valText = deg !== '--' ? (sign + deg + '°') : '--';
+                    valColor = '#ffaa00';
+                } else if (i === 8) {
+                    valText = (s.pos !== undefined && s.pos !== null) ? s.pos : '--';
+                    valColor = '#00e5ff';
                 }
-                dispPct = Math.max(0, Math.min(100, dispPct));
-                valText = dispPct.toFixed(0) + '%';
-                valColor = (i === 6) ? '#ff00cc' : '#00ff66';
             }
-        } else if (i === 7) {
-            const deg = (s.deg !== undefined && s.deg !== null) ? s.deg : '--';
-            const sign = Number(deg) > 0 ? '+' : '';
-            valText = deg !== '--' ? (sign + deg + '°') : '--';
-            valColor = '#ffaa00';
-        } else if (i === 8) {
-            valText = (s.pos !== undefined && s.pos !== null) ? s.pos : '--';
-            valColor = '#00e5ff';
-        }
 
-        if (el && el.innerText !== valText) {
-            el.innerText = valText;
-            el.style.color = valColor;
+            if (el && el.innerText !== valText) {
+                el.innerText = valText;
+                el.style.color = valColor;
+            }
         }
     }
 
@@ -1428,7 +1380,6 @@ export function updateTelemetryUI(data) {
     const topVoskDot = document.getElementById('topVoskDot');
     const topVoskLabel = document.getElementById('topVoskLabel');
     const topVoskIndicator = document.getElementById('topVoskIndicator');
-    const railVoskDot = document.getElementById('railVoskDot');
     const listenerCardVoskDot = document.getElementById('listenerCardVoskDot');
     const isVoskReady = Boolean(data.vosk_ready);
     if (topVoskDot) {
@@ -1439,15 +1390,6 @@ export function updateTelemetryUI(data) {
     }
     if (topVoskIndicator) {
         topVoskIndicator.title = isVoskReady ? 'Vosk Standby Server (Ready)' : 'Vosk Standby Server (Offline/Loading)';
-    }
-    if (railVoskDot) {
-        railVoskDot.className = isVoskReady ? 'status-led led-green' : 'status-led led-red';
-        const label = document.getElementById('railVoskLabel');
-        if (label) label.style.color = isVoskReady ? '#00ff66' : '#888888';
-        const railPill = railVoskDot.closest ? railVoskDot.closest('.rail-status-pill') : null;
-        if (railPill) {
-            railPill.title = isVoskReady ? 'Vosk Standby Server (Ready)' : 'Vosk Standby Server (Offline/Loading)';
-        }
     }
     if (listenerCardVoskDot) {
         listenerCardVoskDot.className = isVoskReady ? 'status-led led-green' : 'status-led led-red';
