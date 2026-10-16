@@ -1,0 +1,37 @@
+<!-- VIEW C: Dedicated Servo Studio Panel -->
+<div id="appsViewStudio" class="subview-studio">
+    <div class="subview-header-bar">
+        <button id="studioBackBtn" class="btn-action btn-back btn-back-action">
+            ◀ BACK
+        </button>
+        <div class="studio-header-title">
+            🔧 SERVO CALIBRATION STUDIO
+        </div>
+    </div>
+
+    <div class="studio-body">
+        <button id="studioBtn" class="btn-action btn-studio-action">
+            <span id="studioBtnIcon" class="studio-btn-icon">🔧</span><br>
+            <span id="studioBtnText">START SERVO STUDIO</span><br>
+            <span id="studioBtnSub" class="studio-btn-sub">(CALIBRATION ON PORT 8086)</span>
+        </button>
+
+        <div class="studio-card">
+            <div class="studio-card-hdr">
+                <span class="studio-card-title">STUDIO WEB SERVICE:</span>
+                <span id="studioBadge" class="studio-status-badge">STOPPED</span>
+            </div>
+            <div class="studio-url-row">
+                <div class="studio-url-code">
+                    URL: <a id="studioUrlLink" href="#" target="_blank" class="studio-url-link"></a> (Port 8086)
+                </div>
+                <a id="studioOpenBtn" href="#" target="_blank" class="btn-action btn-studio-open">
+                    ↗ OPEN
+                </a>
+            </div>
+            <div class="studio-note">
+                * Provides isolated single-servo testing, torque toggles, and EEPROM calibration registers without conflicting with teleop loops.
+            </div>
+        </div>
+    </div>
+</div>

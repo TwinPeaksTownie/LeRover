@@ -1,0 +1,79 @@
+<!-- VIEW E: Dedicated Voice Listener Panel & 4-Row Track Selection -->
+<div id="appsViewListener" class="subview-listener">
+    <!-- Top Navigation & Action Bar (44px) -->
+    <div class="listener-header-bar">
+        <button id="listenerBackBtn" class="btn-action btn-back bb-back-btn">
+            ◀ BACK
+        </button>
+        <button id="listenerAppToggleBtn" class="btn-action btn-listener-toggle">
+            <span id="listenerAppToggleBtnText">👂 START LISTENER APP</span>
+            <span id="listenerAppToggleBtnSub" class="listener-toggle-sub">Voice Hotword & Speech-to-Intent Pipeline</span>
+        </button>
+        <div id="listenerStatusPill" class="listener-status-pill">
+            🎙️ <span id="listenerStateText" class="listener-status-text">IDLE</span>
+        </div>
+    </div>
+
+    <!-- Feedback Readout Header: Transcript & Action Feedback -->
+    <div class="listener-feedback-card">
+        <div class="listener-transcript-row">
+            <div class="listener-transcript-group">
+                <span class="listener-heard-label">HEARD:</span>
+                <span id="listenerTranscriptDisplay" class="listener-transcript-val">(none)</span>
+            </div>
+            <div class="listener-hint">
+                🎮 Poké Ball: Stick Up/Down + Push A
+            </div>
+        </div>
+        <div class="listener-action-row">
+            <span class="listener-action-label">ACTION:</span>
+            <span id="listenerActionDisplay" class="action-badge badge-idle">Awaiting voice command</span>
+            <span id="listenerQueryDisplay" class="listener-query-val"></span>
+        </div>
+    </div>
+
+    <!-- 4 Stacked Track Rows Container -->
+    <div id="listenerTrackList" class="listener-track-list">
+        <!-- 4 Row Buttons (Full width, complete title wrapped without truncation) -->
+        <button id="listenerTrackRow0" class="btn-action listener-track-row btn-listener-row" data-index="0">
+            <div class="listener-row-info">
+                <div class="track-row-title"></div>
+                <div class="track-row-meta"></div>
+            </div>
+            <div class="track-row-badge"></div>
+        </button>
+        <button id="listenerTrackRow1" class="btn-action listener-track-row btn-listener-row" data-index="1">
+            <div class="listener-row-info">
+                <div class="track-row-title"></div>
+                <div class="track-row-meta"></div>
+            </div>
+            <div class="track-row-badge"></div>
+        </button>
+        <button id="listenerTrackRow2" class="btn-action listener-track-row btn-listener-row" data-index="2">
+            <div class="listener-row-info">
+                <div class="track-row-title"></div>
+                <div class="track-row-meta"></div>
+            </div>
+            <div class="track-row-badge"></div>
+        </button>
+        <button id="listenerTrackRow3" class="btn-action listener-track-row btn-listener-row" data-index="3">
+            <div class="listener-row-info">
+                <div class="track-row-title"></div>
+                <div class="track-row-meta"></div>
+            </div>
+            <div class="track-row-badge"></div>
+        </button>
+
+        <!-- Empty / Idle Placeholder -->
+        <div id="listenerEmptyState" class="listener-empty-state">
+            <div class="listener-empty-icon">👂 🎶</div>
+            <div class="listener-empty-title">No Track Query Results Yet</div>
+            <div class="listener-empty-desc">Hold Poké Ball Top Button for 3s, then speak:<br><span class="listener-empty-highlight">"Download Pink Pony Club by Chappell Roan"</span></div>
+        </div>
+    </div>
+
+    <!-- Action Button for Mac Neural Analysis -->
+    <button id="listenerAnalyzeMacBtn" class="btn-action btn-analyze-mac">
+        ⚡ ANALYZE ON MAC
+    </button>
+</div>

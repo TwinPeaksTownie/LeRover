@@ -1,0 +1,114 @@
+<!-- VIEW B: Dedicated Piranha Pose Interface (Controls & Presets + Telemetry Sidebar) -->
+<div id="appsViewClacker" class="subview-clacker">
+    <div class="clacker-layout">
+        
+        <!-- Left Column Workspace -->
+        <div class="clacker-main-col">
+            
+            <!-- Top Nav / Action Bar inside Piranha Pose: Top-Left Pink Back Button & Engage Button -->
+            <div class="subview-header-bar">
+                <button id="clackerBackBtn" class="btn-action btn-back btn-back-action">
+                    ◀ BACK
+                </button>
+                <button id="clackPoseBtn" class="btn-action btn-clack-pose">
+                    <span id="clackPoseBtnText">🪴 START PIRANHA POSE</span>
+                    <span id="clackPoseBtnSub" class="btn-sub-text">Presets, Sequences & Clacks</span>
+                </button>
+            </div>
+
+            <!-- MODE A: 4 Action Buttons, Sensitivities & Open Presets -->
+            <div id="appsModeControls" class="clacker-mode-container">
+                <!-- Middle 4 Action Buttons -->
+                <div class="clacker-action-grid">
+                    <button id="armLimpBtn" class="btn-action btn-clack-limp">
+                        Cut Torque
+                    </button>
+                    <button id="armSaveBtn" class="btn-action btn-clack-hold">
+                        Hold
+                    </button>
+                    <button id="commitPresetBtn" class="btn-action btn-clack-save">
+                        Save Preset
+                    </button>
+                    <button id="armResumeBtn" class="btn-action btn-clack-resume">
+                        Go Back
+                    </button>
+                </div>
+
+                <!-- Sensitivity / Thresholds Boxes -->
+                <div class="clacker-sens-row">
+                    <button id="sensLowBtn" class="btn-action btn-sens">
+                        Low
+                    </button>
+                    <button id="sensNormBtn" class="btn-action btn-sens active">
+                        Normal
+                    </button>
+                    <button id="sensHiBtn" class="btn-action btn-sens">
+                        Hi
+                    </button>
+                </div>
+
+                <!-- Bottom Button to switch to Presets Grid Mode -->
+                <button id="openPresetsModeBtn" class="btn-action btn-open-presets">
+                    📂 OPEN PRESETS (1-11)
+                </button>
+            </div>
+
+            <!-- MODE B: Multi-Mode Presets Grid & Sequence Engine -->
+            <div id="appsModePresets" class="presets-mode-container">
+                <!-- Top Toolbar: Mode Tabs + Overwrite Toggle -->
+                <div class="presets-toolbar">
+                    <button id="modeTabNormal" class="btn-action btn-mode-tab active">NORMAL</button>
+                    <button id="modeTabDemo" class="btn-action btn-mode-tab">DEMO</button>
+                    <button id="modeTabAngry" class="btn-action btn-mode-tab">ANGRY</button>
+                    <button id="modeTabDance" class="btn-action btn-mode-tab">DANCE</button>
+                    <button id="overwriteModeBtn" class="btn-action btn-mode-overwrite">✏️ OVERWRITE: OFF</button>
+                </div>
+
+                <!-- 4x3 Grid (12 cells) -->
+                <div id="presetsGridContainer" class="presets-grid-container">
+                    <!-- Dynamically populated -->
+                </div>
+
+                <!-- Bottom Action Row: Play Sequence / Attack Demo + Return Button -->
+                <div class="presets-bottom-row">
+                    <button id="seqPlayBtn" class="btn-action btn-seq-play">
+                        ▶️ PLAY SEQUENCE
+                    </button>
+                    <button id="presetsReturnBtn" class="btn-action btn-presets-return">
+                        ◀ CONTROLS
+                    </button>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Right Column: Full-Height Dedicated Unified Telemetry Sidebar -->
+        <div class="telem-sidebar">
+            <div class="telem-header">
+                <span class="telem-title">TELEMETRY</span>
+                <span id="clackPoseBadge" class="telem-badge">STOPPED</span>
+            </div>
+            <div class="telem-group">
+                <div class="telem-group-title">Servos</div>
+                <div class="telem-list">
+                    <div class="telem-row"><span>1 (Pan):</span> <strong id="telemServo1" class="telem-val-green">--</strong></div>
+                    <div class="telem-row"><span>2 (Lift):</span> <strong id="telemServo2" class="telem-val-green">--</strong></div>
+                    <div class="telem-row"><span>3 (Elbow):</span> <strong id="telemServo3" class="telem-val-green">--</strong></div>
+                    <div class="telem-row"><span>4 (WristF):</span> <strong id="telemServo4" class="telem-val-green">--</strong></div>
+                    <div class="telem-row"><span>5 (WristR):</span> <strong id="telemServo5" class="telem-val-green">--</strong></div>
+                    <div class="telem-row"><span>6 (Grip):</span> <strong id="telemServo6" class="telem-val-green">--</strong></div>
+                    <div class="telem-row"><span>7 (Ped):</span> <strong id="telemServo7" class="telem-val-amber">--</strong></div>
+                    <div class="telem-row"><span>8 (Gantry):</span> <strong id="telemServo8" class="telem-val-cyan">--</strong></div>
+                </div>
+            </div>
+            <div class="telem-mic-group">
+                <div class="telem-group-title">Microphone</div>
+                <div class="telem-mic-list">
+                    <div class="telem-row"><span>Peak:</span> <strong id="clackPeakDisplay" class="telem-val-cyan">0</strong></div>
+                    <div class="telem-row"><span>Noise:</span> <strong id="clackNoiseDisplay" class="val-separator">0</strong></div>
+                    <div class="telem-row"><span>Gate:</span> <strong id="clackThreshDisplay" class="telem-val-amber">5200</strong></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

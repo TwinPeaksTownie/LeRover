@@ -59,7 +59,7 @@
     "id": 8,
     "drive_mode": 3,
     "homing_offset": 0,
-    "range_min": 100,
+    "range_min": 150,
     "range_max": 4700,
     "default_speed": 400
   },

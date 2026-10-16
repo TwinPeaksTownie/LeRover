@@ -20,8 +20,12 @@ from pi4b.daemon.app_manager import BaseApp, AppMetadata
 from pi4b.apps.beat_bandit.api_client import DaemonApiClient as RobotBackend, dispatch_audio_event
 from pi4b.apps.beat_bandit.beat_bandit_audio import BeatBanditAudioClient, sanitize_title_and_artist
 from pi4b.apps.beat_bandit.beat_studio import BeatStudioManager
-from pi4b.motion.player import ChoreographyPlayer
-from pi4b.motion.compiler import load_dance_presets, load_choreography_probabilities, load_choreo_settings
+try:
+    from .motion.player import ChoreographyPlayer
+    from .motion.compiler import load_dance_presets, load_choreography_probabilities, load_choreo_settings
+except ImportError:
+    from pi4b.apps.beat_bandit.motion.player import ChoreographyPlayer
+    from pi4b.apps.beat_bandit.motion.compiler import load_dance_presets, load_choreography_probabilities, load_choreo_settings
 
 APP_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = APP_DIR / "config.json"
@@ -35,10 +39,15 @@ def load_beat_bandit_config() -> dict:
 _CONFIG = load_beat_bandit_config()
 
 LIBRARY_SUBDIR = _CONFIG["library_subdir"]
-LOCAL_LIBRARY_DIR = Path(__file__).resolve().parent.parent.parent / LIBRARY_SUBDIR
+LOCAL_LIBRARY_DIR = APP_DIR / LIBRARY_SUBDIR
 
 
 def get_library_path() -> Path:
+    if LOCAL_LIBRARY_DIR.exists():
+        return LOCAL_LIBRARY_DIR
+    legacy_dir = APP_DIR.parent.parent / "library" / "beat_bandit"
+    if legacy_dir.exists():
+        return legacy_dir
     LOCAL_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
     return LOCAL_LIBRARY_DIR
 
@@ -505,10 +514,14 @@ class BeatBanditApp(BaseApp):
         homing_speed = int(self.config["homing_speed"])
 
         if hasattr(backend, "dispatch_dance_frame"):
+            s8_goal_val: Optional[float] = s8_neutral_rom
+            if hasattr(backend, "is_gantry_moving") and backend.is_gantry_moving():
+                # Player cleanup already initiated homing or a step move is finishing
+                s8_goal_val = None
             backend.dispatch_dance_frame(
                 home_rom,
                 s7_rom=s7_neutral_rom,
-                s8_goal=s8_neutral_rom,
+                s8_goal=s8_goal_val,
                 s8_is_rom=True,
                 s8_speed=homing_speed,
             )

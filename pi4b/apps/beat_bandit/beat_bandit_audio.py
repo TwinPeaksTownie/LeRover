@@ -28,8 +28,16 @@ except ImportError:
         from daemon import network_resolver
     except ImportError:
         import sys
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "daemon"))
-        import network_resolver
+        _pi4b_dir = str(Path(__file__).resolve().parent.parent.parent)
+        if _pi4b_dir not in sys.path:
+            sys.path.insert(0, _pi4b_dir)
+        try:
+            from daemon import network_resolver  # type: ignore[no-redef]
+        except ImportError:
+            class network_resolver:  # type: ignore[no-redef]
+                @staticmethod
+                def get_mac_ip(prefer_port: int = 8086) -> str:
+                    return "192.168.0.2"
 
 logger = logging.getLogger("so101.beat_bandit_audio")
 
@@ -96,8 +104,23 @@ def sanitize_title_and_artist(raw_title: str, uploader: str = "") -> Tuple[str, 
     return song, artist
 
 
+try:
+    from pi4b.media import audio_player as _inproc_audio_player
+except ImportError:
+    try:
+        from media import audio_player as _inproc_audio_player  # type: ignore[no-redef]
+    except ImportError:
+        _inproc_audio_player = None  # type: ignore[assignment]
+
+
 def stop_pi4b_audio() -> bool:
-    """Sends immediate stop signal to Pi 4B sound service."""
+    """Sends immediate stop signal to Pi 4B sound service without blocking the daemon event loop."""
+    if _inproc_audio_player is not None:
+        try:
+            _inproc_audio_player.stop_audio()
+            return True
+        except Exception as e:
+            logger.debug(f"In-process audio stop notice: {e}")
     try:
         stop_req = urllib.request.Request(
             get_pi4b_sound_url(),
@@ -194,7 +217,15 @@ class BeatBanditAudioClient:
         return True
 
     def start_playback(self) -> bool:
-        """Dispatches track playback to Pi 4B daemon /api/play_sound endpoint."""
+        """Dispatches track playback to Pi 4B audio engine."""
+        if _inproc_audio_player is not None:
+            _inproc_audio_player.stop_audio()
+            _inproc_audio_player.play_audio(self.active_wav_path)
+            self.playback_start_time = time.time()
+            self._is_playing = True
+            logger.info("Track playback dispatched in-process via audio_player: %s", self.active_wav_path)
+            return True
+
         url = self._get_daemon_sound_url()
         payload = json.dumps({
             "event": "beat_bandit_track",

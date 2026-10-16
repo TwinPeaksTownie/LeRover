@@ -73,7 +73,27 @@ class DaemonApiClient:
                     "ticks": int(s8_goal)
                 })
 
+try:
+    from pi4b.media import audio_player as _inproc_audio_player
+except ImportError:
+    try:
+        from media import audio_player as _inproc_audio_player  # type: ignore[no-redef]
+    except ImportError:
+        _inproc_audio_player = None  # type: ignore[assignment]
+
+
 def dispatch_audio_event(kind: str = "incorrect", wav_path: str = None, stop_previous: bool = True, delay_sec: float = 0.0) -> float:
+    if _inproc_audio_player is not None:
+        try:
+            if stop_previous:
+                _inproc_audio_player.stop_audio()
+            target_wav = wav_path or _inproc_audio_player.get_audio_file(kind)
+            if target_wav:
+                _inproc_audio_player.play_audio(target_wav)
+            return 0.0
+        except Exception as e:
+            logger.debug("In-process audio dispatch notice: %s", e)
+
     try:
         httpx.post("http://127.0.0.1:8085/api/play_sound", json={
             "event": kind,

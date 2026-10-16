@@ -16,10 +16,10 @@ from typing import Dict, Any, Optional, List, Callable
 import numpy as np
 
 try:
-    from pi4b.motion.compiler import ROM_POSES, load_dance_presets, load_choreography_probabilities
+    from .compiler import ROM_POSES, load_dance_presets, load_choreography_probabilities
 except ImportError:
     try:
-        from motion.compiler import ROM_POSES, load_dance_presets, load_choreography_probabilities
+        from pi4b.apps.beat_bandit.motion.compiler import ROM_POSES, load_dance_presets, load_choreography_probabilities
     except ImportError:
         import os
         import sys
@@ -226,30 +226,39 @@ class ChoreographyPlayer:
                     logger.debug(f"Lead-in interpolation warning: {interp_ex}")
 
             # Gantry (S8) & Pedestal (S7) center alignment check
-            # The robot must start and end at center (50% ROM). If already there, don't wait.
+            # The robot must start and end at center (50% ROM). If already moving (e.g. from a prior stop), wait for it first.
+            if hasattr(self.backend, "is_gantry_moving"):
+                t_wait_end = time.time() + 4.5
+                while self.backend.is_gantry_moving() and time.time() < t_wait_end and not self._stop_event.is_set():
+                    time.sleep(0.05)
+
             gantry_speed = 500
             wait_for_gantry_sec = 0.0
+            s8_preroll_goal = 50.0
 
             if hasattr(self.backend, "follower_config") and "gantry_8" in self.backend.follower_config:
                 rmin = float(self.backend.follower_config["gantry_8"]["range_min"])
                 rmax = float(self.backend.follower_config["gantry_8"]["range_max"])
                 center_ticks = (rmin + rmax) / 2.0
-                cur_ticks = center_ticks
-                if hasattr(self.backend, "servos") and 8 in self.backend.servos and self.backend.servos[8]["raw"] is not None:
-                    cur_ticks = float(self.backend.servos[8]["raw"])
+                if hasattr(self.backend, "get_current_gantry_pos"):
+                    cur_ticks = float(self.backend.get_current_gantry_pos())
                 elif hasattr(self.backend, "_gantry_pos"):
                     cur_ticks = float(self.backend._gantry_pos)
+                else:
+                    cur_ticks = center_ticks
 
                 tick_delta = abs(cur_ticks - center_ticks)
-                if tick_delta > 35.0:
-                    wait_for_gantry_sec = tick_delta / float(gantry_speed)
+                if tick_delta <= 15.0:
+                    s8_preroll_goal = None
+                else:
+                    wait_for_gantry_sec = (tick_delta / float(gantry_speed)) + 0.15
 
             if hasattr(self.backend, "dispatch_dance_frame"):
                 try:
                     self.backend.dispatch_dance_frame(
                         base_home_rom,
                         s7_rom=50.0,
-                        s8_goal=50.0,
+                        s8_goal=s8_preroll_goal,
                         s8_is_rom=True,
                         s8_speed=gantry_speed
                     )
@@ -406,7 +415,10 @@ class ChoreographyPlayer:
                 # 2. Track 7: Pedestal (Servo 7)
                 s7_block = next((b for b in s7_track if b["start_sec"] <= elapsed < b["end_sec"]), None)
                 if s7_block:
-                    target_s7_rom = float(s7_block["target_pos_rom"])
+                    if "target_pct" in s7_block and s7_block["target_pct"] is not None:
+                        target_s7_rom = float(s7_block["target_pct"])
+                    else:
+                        target_s7_rom = float(s7_block["target_pos_rom"])
                     trans_s7 = float(s7_block["transition_sec"])
                     alpha_s7 = min(1.0, max(0.04, 0.020 / max(0.1, trans_s7)))
                     current_s7_rom += alpha_s7 * (target_s7_rom - current_s7_rom)
@@ -414,15 +426,17 @@ class ChoreographyPlayer:
                     self.current_s7_target_rom = current_s7_rom
                     self.current_s7_target_deg = (current_s7_rom - 50.0) * 2.7
 
-                # 3. Track 1: Torso / Hips (Servo 1)
+                # 3. Track 1: Torso / Hips & Groove (Servo 1)
                 s1_block = next((b for b in s1_track if b["start_sec"] <= elapsed < b["end_sec"]), None)
                 if s1_block:
                     facing_mode = s1_block["facing_mode"]
-                    if facing_mode == "audience_counter":
-                        counter_pan_rom = 50.0 - current_s7_rom
-                        target_pan = 50.0 + counter_pan_rom + hip_sway_rom
+                    groove_int = float(s1_block["groove_intensity"]) if "groove_intensity" in s1_block else (1.0 if facing_mode == "audience_counter" else 0.5)
+                    sway_scaled = hip_sway_rom * (groove_int / 0.5 if groove_int > 0.0 else 0.0)
+                    if facing_mode == "audience_counter" or groove_int >= 0.75:
+                        counter_pan_rom = (50.0 - current_s7_rom) * min(1.0, max(0.5, groove_int))
+                        target_pan = 50.0 + counter_pan_rom + sway_scaled
                     elif facing_mode == "base_aligned":
-                        target_pan = 50.0 + hip_sway_rom
+                        target_pan = 50.0 + sway_scaled
                     else:
                         raise ValueError(f"Fail-Fast Error: Unknown facing_mode '{facing_mode}' in s1_torso block")
                     alpha_pan = float(self.choreo["settings"]["smoothing_alpha_pan"])
@@ -481,32 +495,53 @@ class ChoreographyPlayer:
                 if s8_block and s8_block["id"] != last_s8_block_id:
                     s8_mode = s8_block["mode"]
                     s8_speed = int(s8_block["speed"])
-                    should_move = True
-                    if s8_mode == "hold_to_drop_glide":
-                        s8_drop_sec = float(s8_block["drop_sec"])
-                        if elapsed < s8_drop_sec:
+                    if s8_mode == "hold":
+                        last_s8_block_id = s8_block["id"]
+                    else:
+                        should_move = True
+                        if s8_mode == "hold_to_drop_glide" and s8_block["drop_sec"] is not None:
+                            s8_drop_sec = float(s8_block["drop_sec"])
+                            if elapsed < s8_drop_sec:
+                                should_move = False
+                        elif s8_mode in ("late_step", "late_move"):
+                            b_st_s8 = float(s8_block["start_sec"])
+                            b_et_s8 = float(s8_block["end_sec"])
+                            if elapsed < b_st_s8 + 0.35 * (b_et_s8 - b_st_s8):
+                                should_move = False
+
+                        # Never stomp an in-flight Mode 3 relative step move; wait for it to complete
+                        if should_move and hasattr(self.backend, "is_gantry_moving") and self.backend.is_gantry_moving():
                             should_move = False
 
-                    if should_move:
-                        s8_goal_rom = float(s8_block["target_pos_rom"])
-                        last_s8_block_id = s8_block["id"]
-                elif s8_block and s8_block["id"] == last_s8_block_id:
-                    s8_mode = s8_block["mode"]
-                    if s8_mode == "hold_to_drop_glide":
-                        s8_drop_sec = float(s8_block["drop_sec"])
-                        if elapsed >= s8_drop_sec:
-                            s8_goal_rom = float(s8_block["target_pos_rom"])
-                            s8_speed = int(s8_block["speed"])
+                        if should_move:
+                            if "target_pos_rom" in s8_block:
+                                s8_goal_rom = float(s8_block["target_pos_rom"])
+                            elif "target_pos" in s8_block and hasattr(self.backend, "follower_config") and "gantry_8" in self.backend.follower_config:
+                                rmin = float(self.backend.follower_config["gantry_8"]["range_min"])
+                                rmax = float(self.backend.follower_config["gantry_8"]["range_max"])
+                                span = max(1.0, rmax - rmin)
+                                s8_goal_rom = max(0.0, min(100.0, ((float(s8_block["target_pos"]) - rmin) / span) * 100.0))
+                            last_s8_block_id = s8_block["id"]
 
-                # 6. Track 6: Singing Jaw (Servo 6) Capped strictly at 45%
+                # 6. Track 6: Singing Jaw (Servo 6) Capped strictly at 45% (or configured jaw_max_open_rom)
                 jaw_block = next((b for b in jaw_track if b["start_sec"] <= elapsed < b["end_sec"]), None)
                 if jaw_block:
                     jaw_mode = jaw_block["jaw_mode"]
                     jaw_open_pct = 0.0
+                    choreo_settings = self.choreo["settings"]
+                    max_jaw_rom = float(choreo_settings["jaw_max_open_rom"])
+
                     if jaw_mode == "singing":
                         env_idx = int(elapsed * 50.0)
                         if 0 <= env_idx < len(mouth_env_50hz):
-                            jaw_open_pct = float(mouth_env_50hz[env_idx])
+                            raw_env = float(mouth_env_50hz[env_idx])
+                            # Retrieve noise gate threshold via strict fail-fast direct bracket indexing
+                            jaw_gate = float(choreo_settings["jaw_gate_threshold"])
+                            gate_cutoff = jaw_gate * max_jaw_rom
+                            if raw_env < gate_cutoff:
+                                jaw_open_pct = 0.0
+                            else:
+                                jaw_open_pct = raw_env
                     elif jaw_mode == "nod":
                         jaw_open_pct = 12.0 if sway_offset > 0.4 else 0.0
                     elif jaw_mode == "closed":
@@ -514,7 +549,7 @@ class ChoreographyPlayer:
                     else:
                         raise ValueError(f"Fail-Fast Error: Unknown jaw_mode '{jaw_mode}' in s6_jaw block")
 
-                    jaw_open_pct = max(0.0, min(45.0, jaw_open_pct))
+                    jaw_open_pct = max(0.0, min(max_jaw_rom, jaw_open_pct))
                     smooth_posture_rom["gripper"] = jaw_open_pct
                     self.current_vocal_power = jaw_open_pct
 
@@ -538,7 +573,7 @@ class ChoreographyPlayer:
         finally:
             self.is_playing = False
             self.current_state = "IDLE"
-            # Return home neutral
+            # Return home neutral without stomping an in-flight Mode 3 gantry move
             if hasattr(self.backend, "dispatch_dance_frame"):
                 try:
                     choreo_poses = self.choreo["poses"]
@@ -550,6 +585,12 @@ class ChoreographyPlayer:
                         "wrist_roll": float(choreo_poses["stand"]["wrist_roll"]),
                         "gripper": 0.0,
                     }
+                    if hasattr(self.backend, "is_gantry_moving") and self.backend.is_gantry_moving():
+                        self.backend.dispatch_dance_frame(home_rom, s7_rom=50.0, s8_goal=None)
+                        t_wait = time.time() + 4.5
+                        while self.backend.is_gantry_moving() and time.time() < t_wait:
+                            time.sleep(0.05)
+                        time.sleep(0.08)
                     self.backend.dispatch_dance_frame(home_rom, s7_rom=50.0, s8_goal=50.0, s8_is_rom=True, s8_speed=500)
                 except Exception as ex:
                     logger.warning(f"Home neutral frame dispatch failed: {ex}")

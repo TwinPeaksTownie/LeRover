@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List, Tuple
 
 try:
-    from pi4b.motion.compiler import (
+    from .motion.compiler import (
         compile_choreography_tracks,
         load_dance_presets,
         load_choreography_probabilities,
@@ -29,9 +29,7 @@ try:
         DEFAULT_CHOREO_PROBABILITIES,
     )
 except ImportError:
-    import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "motion"))
-    from compiler import (
+    from pi4b.apps.beat_bandit.motion.compiler import (
         compile_choreography_tracks,
         load_dance_presets,
         load_choreography_probabilities,
@@ -364,8 +362,14 @@ _GLOBAL_STUDIO_MANAGER: Optional[BeatStudioManager] = None
 def get_global_studio_manager() -> BeatStudioManager:
     global _GLOBAL_STUDIO_MANAGER
     if _GLOBAL_STUDIO_MANAGER is None:
-        lib_dir = Path(__file__).resolve().parent.parent.parent / "library" / "beat_bandit"
-        lib_dir.mkdir(parents=True, exist_ok=True)
+        app_dir = Path(__file__).resolve().parent
+        lib_dir = app_dir / "library"
+        if not lib_dir.exists():
+            legacy_dir = app_dir.parent.parent / "library" / "beat_bandit"
+            if legacy_dir.exists():
+                lib_dir = legacy_dir
+            else:
+                lib_dir.mkdir(parents=True, exist_ok=True)
         manifest_file = lib_dir / "manifest.json"
         _GLOBAL_STUDIO_MANAGER = BeatStudioManager(lib_dir, manifest_file)
     return _GLOBAL_STUDIO_MANAGER

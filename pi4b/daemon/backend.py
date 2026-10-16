@@ -16,12 +16,25 @@ except ImportError:
 try:
     import sys
     sys.path.append("/home/carson/.local/lib/python3.11/site-packages")
-    from scservo_sdk import PortHandler, PacketHandler, GroupSyncWrite
+    from scservo_sdk import PortHandler, PacketHandler, GroupSyncWrite  # type: ignore
     SCSERVO_AVAILABLE = True
 except ImportError:
-    PortHandler = Any
-    PacketHandler = Any
-    GroupSyncWrite = Any
+    class PortHandler:  # type: ignore
+        def __init__(self, *args, **kwargs): pass
+        def openPort(self): return False
+        def closePort(self): pass
+        def setBaudRate(self, baud): return False
+
+    class PacketHandler:  # type: ignore
+        def __init__(self, *args, **kwargs): pass
+        def write1ByteTxOnly(self, *args, **kwargs): pass
+        def writeTxOnly(self, *args, **kwargs): pass
+
+    class GroupSyncWrite:  # type: ignore
+        def __init__(self, *args, **kwargs): pass
+        def addParam(self, *args, **kwargs): pass
+        def txPacket(self): return -1
+
     SCSERVO_AVAILABLE = False
 
 logger = logging.getLogger("backend")
@@ -111,9 +124,13 @@ class RobotBackend:
         self._torque_asserted: bool = False
         self._last_servo_cmd_time: float = 0.0
         self._motion_duration: float = 0.25
-        # Gantry State (Persistent Dead-Reckoning for Mode 3 Motor 8)
+        # Gantry State (Persistent Kinematic Dead-Reckoning for Mode 3 Motor 8)
         self.gantry_state_path = os.path.join(self.config_dir, "gantry_state.json")
         self._gantry_pos: int = self._load_gantry_state()
+        self._gantry_motion_start_pos: int = self._gantry_pos
+        self._gantry_motion_target_pos: int = self._gantry_pos
+        self._gantry_motion_speed: int = int(self.follower_config["gantry_8"]["default_speed"])
+        self._gantry_motion_start_time: float = 0.0
 
         self.servos: Dict[int, Dict[str, Any]] = {
             i: {
@@ -149,18 +166,67 @@ class RobotBackend:
                 logger.error("Failed to load gantry state: %s", e)
         return center
 
-    def _save_gantry_state(self) -> None:
+    def _save_gantry_state(self, pos_override: Optional[int] = None) -> None:
         if not hasattr(self, "gantry_state_path"):
             return
+        rmin = self.follower_config["gantry_8"]["range_min"]
+        rmax = self.follower_config["gantry_8"]["range_max"]
+        save_val = int(pos_override if pos_override is not None else self._gantry_pos)
+        save_val = max(rmin, min(rmax, save_val))
         tmp_path = self.gantry_state_path + ".tmp"
         try:
             with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump({"8": int(self._gantry_pos)}, f, indent=2)
+                json.dump({"8": save_val}, f, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp_path, self.gantry_state_path)
         except Exception as e:
             logger.error("Failed to save gantry state: %s", e)
+
+    def _get_current_gantry_pos(self) -> int:
+        """Calculates physical instantaneous gantry position based on elapsed motion time and velocity."""
+        rmin = self.follower_config["gantry_8"]["range_min"]
+        rmax = self.follower_config["gantry_8"]["range_max"]
+        if self._gantry_motion_start_time <= 0.0 or self._gantry_motion_start_pos == self._gantry_motion_target_pos:
+            self._gantry_pos = max(rmin, min(rmax, self._gantry_pos))
+            return self._gantry_pos
+        dt = time.time() - self._gantry_motion_start_time
+        total_delta = self._gantry_motion_target_pos - self._gantry_motion_start_pos
+        travel_dist = int(self._gantry_motion_speed * dt)
+        if travel_dist >= abs(total_delta):
+            self._gantry_pos = max(rmin, min(rmax, self._gantry_motion_target_pos))
+            self._gantry_motion_start_pos = self._gantry_pos
+            self._gantry_motion_target_pos = self._gantry_pos
+            self._gantry_motion_start_time = 0.0
+            return self._gantry_pos
+        if total_delta > 0:
+            sign = 1
+        else:
+            sign = -1
+        est_pos = self._gantry_motion_start_pos + (sign * travel_dist)
+        self._gantry_pos = max(rmin, min(rmax, est_pos))
+        return self._gantry_pos
+
+    def get_current_gantry_pos(self) -> int:
+        """Thread-safe accessor for live kinematic gantry position in ticks."""
+        with self._lock:
+            return self._get_current_gantry_pos()
+
+    def is_gantry_moving(self) -> bool:
+        """Returns True if Gantry Motor 8 is currently executing an active step trajectory."""
+        with self._lock:
+            if self._gantry_motion_start_time <= 0.0 or self._gantry_motion_start_pos == self._gantry_motion_target_pos:
+                return False
+            dt = time.time() - self._gantry_motion_start_time
+            total_delta = abs(self._gantry_motion_target_pos - self._gantry_motion_start_pos)
+            # Include 80ms hardware acceleration/settling tail so consecutive moves never stomp each other
+            duration_sec = (total_delta / float(max(1, self._gantry_motion_speed))) + 0.08
+            if dt >= duration_sec:
+                self._gantry_pos = self._gantry_motion_target_pos
+                self._gantry_motion_start_pos = self._gantry_motion_target_pos
+                self._gantry_motion_start_time = 0.0
+                return False
+            return True
 
     def sync_gantry_position(self, pos: int) -> int:
         with self._lock:
@@ -168,12 +234,15 @@ class RobotBackend:
             rmax = self.follower_config["gantry_8"]["range_max"]
             clamped = max(rmin, min(rmax, int(pos)))
             self._gantry_pos = clamped
+            self._gantry_motion_start_pos = clamped
+            self._gantry_motion_target_pos = clamped
+            self._gantry_motion_start_time = 0.0
             norm = round(((clamped - rmin) / float(rmax - rmin)) * 100.0, 2)
             self.servos[8]["raw"] = clamped
             self.servos[8]["pos"] = clamped
             self.servos[8]["normalized"] = norm
             self.servos[8]["connected"] = True
-            self._save_gantry_state()
+            self._save_gantry_state(clamped)
             logger.info("Synchronized Gantry dead-reckoning baseline: %d ticks (%.1f%%)", clamped, norm)
             return clamped
 
@@ -428,8 +497,8 @@ class RobotBackend:
                     continue
 
             try:
-                # If active multi-servo motion is in progress, yield bus completely to trajectory stream
-                if (time.time() - self._last_servo_cmd_time) < self._motion_duration:
+                # If active multi-servo or gantry motion is in progress, yield bus completely to trajectory stream
+                if (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving():
                     time.sleep(0.05)
                     continue
 
@@ -438,7 +507,7 @@ class RobotBackend:
                     if self._stop_event.is_set():
                         break
                     # If a motion command arrived mid-loop, abort reading immediately to free the bus
-                    if (time.time() - self._last_servo_cmd_time) < self._motion_duration:
+                    if (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving():
                         break
                     with self._lock:
                         if not self.port_handler or not self.packet_handler:
@@ -462,10 +531,11 @@ class RobotBackend:
                         if sid == 8:
                             rmin = self.follower_config["gantry_8"]["range_min"]
                             rmax = self.follower_config["gantry_8"]["range_max"]
-                            norm_val = round(max(0.0, min(100.0, (self._gantry_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
+                            cur_gantry = self._get_current_gantry_pos()
+                            norm_val = round(max(0.0, min(100.0, (cur_gantry - rmin) / float(rmax - rmin) * 100.0)), 2)
                             with self._lock:
-                                self.servos[8]["raw"] = self._gantry_pos
-                                self.servos[8]["pos"] = self._gantry_pos
+                                self.servos[8]["raw"] = cur_gantry
+                                self.servos[8]["pos"] = cur_gantry
                                 self.servos[8]["normalized"] = norm_val
                                 self.servos[8]["voltage"] = v_val
                                 self.servos[8]["connected"] = True
@@ -489,10 +559,11 @@ class RobotBackend:
                         if sid == 8:
                             rmin = self.follower_config["gantry_8"]["range_min"]
                             rmax = self.follower_config["gantry_8"]["range_max"]
-                            norm_val = round(max(0.0, min(100.0, (self._gantry_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
+                            cur_gantry = self._get_current_gantry_pos()
+                            norm_val = round(max(0.0, min(100.0, (cur_gantry - rmin) / float(rmax - rmin) * 100.0)), 2)
                             with self._lock:
-                                self.servos[8]["raw"] = self._gantry_pos
-                                self.servos[8]["pos"] = self._gantry_pos
+                                self.servos[8]["raw"] = cur_gantry
+                                self.servos[8]["pos"] = cur_gantry
                                 self.servos[8]["normalized"] = norm_val
                                 self.servos[8]["connected"] = True
                         else:
@@ -529,6 +600,13 @@ class RobotBackend:
 
     def get_servo_telemetry(self) -> dict:
         with self._lock:
+            rmin = self.follower_config["gantry_8"]["range_min"]
+            rmax = self.follower_config["gantry_8"]["range_max"]
+            cur_gantry = self._get_current_gantry_pos()
+            norm_gantry = round(max(0.0, min(100.0, (cur_gantry - rmin) / float(rmax - rmin) * 100.0)), 2)
+            self.servos[8]["raw"] = cur_gantry
+            self.servos[8]["pos"] = cur_gantry
+            self.servos[8]["normalized"] = norm_gantry
             any_connected = any(s["connected"] for s in self.servos.values())
             return {
                 "active": self.servo_hardware_active and any_connected,
@@ -551,20 +629,33 @@ class RobotBackend:
             self._last_servo_cmd_time = time.time()
             self._motion_duration = float(duration) if duration and duration > 0.05 else 0.25
             try:
-                # 1. Ensure torque is asserted once
+                # 1. Ensure torque is asserted once for Servos 1-7 via broadcast GroupSyncWrite (no status return collision)
                 if not self._torque_asserted:
+                    torque_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
                     for sid_k in targets.keys():
                         sid = int(sid_k)
-                        self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1)
+                        if sid == 8:
+                            continue
+                        torque_sync.addParam(sid, [1])
                         self.servos[sid]["torque"] = True
+                    torque_sync.txPacket()
                     self._torque_asserted = True
+                    time.sleep(0.002)
 
                 # 2. Build single sync write packet (start address 41 [SMS_STS_ACC], length 7)
                 sync_write = GroupSyncWrite(self.port_handler, self.packet_handler, 41, 7)
-                acc_val = max(1, min(254, int(acc if acc is not None else self.default_acc)))
+                if acc is not None:
+                    acc_val = int(acc)
+                else:
+                    acc_val = self.default_acc
+                acc_val = max(0, min(254, acc_val))
 
+                s8_target_norm = None
                 for sid_k, norm_val in targets.items():
                     sid = int(sid_k)
+                    if sid == 8:
+                        s8_target_norm = float(norm_val)
+                        continue
                     if sid not in self.motor_id_to_name:
                         continue
                     name = self.motor_id_to_name[sid]
@@ -577,7 +668,7 @@ class RobotBackend:
 
                     # Calculate coordinated velocity so all joints finish motion simultaneously
                     cur_raw = self.servos[sid]["raw"]
-                    if duration and duration > 0.05 and cur_raw is not None:
+                    if duration is not None and duration > 0.05 and cur_raw is not None:
                         delta = abs(raw_tgt - cur_raw)
                         s_val = max(self.min_coordinated_speed, min(self.max_coordinated_speed, int(delta / float(duration))))
                     elif speed is not None:
@@ -585,17 +676,30 @@ class RobotBackend:
                     else:
                         s_val = self.default_speed
 
+                    # Servo 6 (Gripper / Jaw) needs instantaneous acceleration (acc=0)
+                    # and max speed so vocal articulation is crisp, rapid, and undamped.
+                    # Arm joints (1-5, 7) retain standard acceleration to prevent chassis shake.
+                    if sid == 6:
+                        servo_acc = 0
+                        servo_speed = self.max_coordinated_speed
+                    else:
+                        servo_acc = acc_val
+                        servo_speed = s_val
+
                     param_data = [
-                        acc_val & 0xFF,
+                        servo_acc & 0xFF,
                         raw_tgt & 0xFF, (raw_tgt >> 8) & 0xFF,
                         0, 0,
-                        s_val & 0xFF, (s_val >> 8) & 0xFF
+                        servo_speed & 0xFF, (servo_speed >> 8) & 0xFF
                     ]
                     sync_write.addParam(sid, param_data)
                     self.servos[sid]["normalized"] = norm_val
                     self.servos[sid]["raw"] = raw_tgt
 
                 res = sync_write.txPacket()
+                if s8_target_norm is not None:
+                    time.sleep(0.002)
+                    self.set_servo_target(8, s8_target_norm, speed=speed)
                 return (res == 0)
             except Exception as e:
                 logger.warning("Error in set_multi_servo_targets: %s", e)
@@ -617,44 +721,100 @@ class RobotBackend:
         raw_target = int(rmin + (norm_target / 100.0) * (rmax - rmin))
         raw_target = max(min(rmin, rmax), min(max(rmin, rmax), raw_target))
         motor_cfg = self.follower_config[name]
-        target_speed = int(speed) if (speed is not None and speed > 0) else int(motor_cfg["default_speed"])
+        if speed is not None and speed > 0:
+            target_speed = int(speed)
+        elif sid == 6:
+            target_speed = self.max_coordinated_speed
+        else:
+            target_speed = int(motor_cfg["default_speed"])
 
         try:
             with self._lock:
-                self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1)
+                self._last_servo_cmd_time = time.time()
 
                 if sid == 8:
-                    # Motor 8 is Feetech Mode 3 (multiturn step mode)
-                    # Commands must be signed relative step deltas!
-                    delta = raw_target - self._gantry_pos
-                    if delta == 0:
+                    # Motor 8 is Feetech Mode 3 (multiturn relative step mode).
+                    # Do NOT stomp an in-flight move that is already heading to the same target!
+                    if self.is_gantry_moving() and abs(raw_target - self._gantry_motion_target_pos) <= 5:
                         return True
+
+                    cur_pos = self._get_current_gantry_pos()
+                    delta = raw_target - cur_pos
+
+                    # Enforce hard bumper stops: cur_pos + delta must never overrun [rmin, rmax]
+                    if (cur_pos + delta) < rmin:
+                        delta = rmin - cur_pos
+                    elif (cur_pos + delta) > rmax:
+                        delta = rmax - cur_pos
+
+                    if abs(delta) <= 2 and not self.is_gantry_moving():
+                        norm_cur = round(max(0.0, min(100.0, (cur_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
+                        self.servos[8]["normalized"] = norm_cur
+                        self.servos[8]["raw"] = cur_pos
+                        self.servos[8]["pos"] = cur_pos
+                        return True
+
+                    # Only assert Reg 40 (Torque Enable) if not already enabled; re-writing Reg 40
+                    # in Mode 3 resets internal step accumulators and causes back-to-back UART collisions.
+                    if not self.servos[8]["torque"]:
+                        t_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
+                        t_sync.addParam(8, [1])
+                        t_sync.txPacket()
+                        self.servos[8]["torque"] = True
+                        time.sleep(0.002)
+
                     delta = max(-32768, min(32767, int(delta)))
                     # Feetech sign-magnitude encoding: bit 15 is sign
                     if delta < 0:
                         raw_val = abs(delta) | 0x8000
                     else:
                         raw_val = delta & 0x7FFF
-                    step_speed = target_speed
+                    step_speed = max(100, min(self.max_coordinated_speed, int(target_speed)))
                     data_write = [
                         raw_val & 0xFF, (raw_val >> 8) & 0xFF,
                         0, 0,
                         step_speed & 0xFF, (step_speed >> 8) & 0xFF
                     ]
-                    self.packet_handler.writeTxOnly(self.port_handler, sid, 42, 6, data_write)
-                    self._gantry_pos = raw_target
+                    s8_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 42, 6)
+                    s8_sync.addParam(8, data_write)
+                    res = s8_sync.txPacket()
+                    if res != 0:
+                        logger.warning("UART GroupSyncWrite failed on Gantry Servo 8 (res=%d)", res)
+                        return False
+
+                    # Advance kinematic motion model
+                    self._gantry_motion_start_pos = cur_pos
+                    self._gantry_motion_target_pos = cur_pos + delta
+                    self._gantry_motion_speed = step_speed
+                    self._gantry_motion_start_time = time.time()
+                    self._gantry_pos = cur_pos
+                    self._motion_duration = max(0.25, (abs(delta) / float(step_speed)) + 0.08)
+
+                    norm_cur = round(max(0.0, min(100.0, (cur_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
                     self.servos[8]["torque"] = True
-                    self.servos[8]["normalized"] = norm_target
-                    self.servos[8]["raw"] = raw_target
-                    self.servos[8]["pos"] = raw_target
-                    self._save_gantry_state()
+                    self.servos[8]["normalized"] = norm_cur
+                    self.servos[8]["raw"] = cur_pos
+                    self.servos[8]["pos"] = cur_pos
+                    self._save_gantry_state(self._gantry_motion_target_pos)
+                    logger.info(
+                        "Gantry S8 step cmd: %d -> %d ticks (delta=%+d, speed=%d, est_dur=%.2fs)",
+                        cur_pos, self._gantry_motion_target_pos, delta, step_speed, abs(delta) / float(step_speed)
+                    )
                 else:
+                    if not self.servos[sid]["torque"]:
+                        t_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
+                        t_sync.addParam(sid, [1])
+                        t_sync.txPacket()
+                        self.servos[sid]["torque"] = True
+                        time.sleep(0.001)
                     data_write = [
                         raw_target & 0xFF, (raw_target >> 8) & 0xFF,
                         0, 0,
-                        speed & 0xFF, (speed >> 8) & 0xFF
+                        target_speed & 0xFF, (target_speed >> 8) & 0xFF
                     ]
-                    self.packet_handler.writeTxOnly(self.port_handler, sid, 42, 6, data_write)
+                    s_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 42, 6)
+                    s_sync.addParam(sid, data_write)
+                    s_sync.txPacket()
                     self.servos[sid]["torque"] = True
                     self.servos[sid]["normalized"] = norm_target
                     self.servos[sid]["raw"] = raw_target
@@ -724,6 +884,16 @@ class RobotBackend:
             return False
 
         with self._lock:
+            if sid == 8 and enable and self.servos[8]["torque"]:
+                return True
+            if sid == 8 and not enable:
+                cur_pos = self._get_current_gantry_pos()
+                self._gantry_pos = cur_pos
+                self._gantry_motion_start_pos = cur_pos
+                self._gantry_motion_target_pos = cur_pos
+                self._gantry_motion_start_time = 0.0
+                self._save_gantry_state(cur_pos)
+
             self._last_servo_cmd_time = time.time()
             self._motion_duration = 0.25
             res = self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1 if enable else 0)
@@ -731,7 +901,7 @@ class RobotBackend:
                 logger.warning("Error setting servo %d torque to %s (comm code %d)", sid, enable, res)
                 return False
             self.servos[sid]["torque"] = enable
-            if not enable:
+            if not enable and sid != 8:
                 self._torque_asserted = False
             return True
 
@@ -792,6 +962,9 @@ class RobotBackend:
             ok = self.set_multi_servo_targets(targets)
 
         if s8_goal is not None:
+            if targets:
+                # 2ms half-duplex bus turnaround after GroupSyncWrite before Servo 8 frame
+                time.sleep(0.002)
             if s8_is_rom:
                 s8_norm = max(0.0, min(100.0, float(s8_goal)))
             else:

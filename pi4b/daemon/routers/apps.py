@@ -10,6 +10,8 @@ router = APIRouter(prefix="/apps", tags=["apps"])
 def get_beat_bandit_app(request: Request) -> BeatBanditApp:
     if not hasattr(request.app.state, "beat_bandit_app") or request.app.state.beat_bandit_app is None:
         request.app.state.beat_bandit_app = BeatBanditApp(running_on_pi=True)
+    if hasattr(request.app.state, "app_manager"):
+        request.app.state.beat_bandit_app.app_manager = request.app.state.app_manager
     return request.app.state.beat_bandit_app
 
 
@@ -49,16 +51,20 @@ async def get_active_app(request: Request):
 
 @router.get("")
 async def list_apps(request: Request):
+    import os
     app_manager = request.app.state.app_manager
     discovered = app_manager.discover_apps()
     return {"apps": [
         {
             "name": a["name"],
+            "folder": a["folder"],
             "title": a["title"],
             "icon": a["icon"],
             "description": a["description"],
             "tags": a["tags"],
-            "is_running": a["is_running"]
+            "is_running": a["is_running"],
+            "has_view": os.path.isfile(os.path.join(app_manager.repo_root, "pi4b", "apps", a["folder"], "view.html")),
+            "has_ui_js": os.path.isfile(os.path.join(app_manager.repo_root, "pi4b", "apps", a["folder"], "ui.js")),
         }
         for a in discovered
     ]}

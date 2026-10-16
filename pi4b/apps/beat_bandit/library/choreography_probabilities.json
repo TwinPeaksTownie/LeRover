@@ -1,6 +1,6 @@
 {
   "pedestal_s7": {
-    "vocal_start_shift_probability": 0.3,
+    "vocal_start_shift_probability": 0.55,
     "target_rom": {
       "shift_left": 42.0,
       "shift_right": 58.0,

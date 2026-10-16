@@ -31,9 +31,19 @@ logger = logging.getLogger("so101.choreography_compiler")
 # Motor 8: 0% = Left rail hardstop, 50% = Center, 100% = Right rail hardstop
 # -----------------------------------------------------------------------------
 
+def _get_pi4b_dir() -> Path:
+    cur = Path(__file__).resolve().parent
+    for p in [cur, cur.parent, cur.parent.parent, cur.parent.parent.parent]:
+        if p.name == "pi4b":
+            return p
+        if (p / "pi4b").exists():
+            return p / "pi4b"
+    return cur.parent.parent.parent
+
+
 def get_dance_presets_path() -> Path:
     """Resolves the empirical presets_dance.json file path."""
-    base_dir = Path(__file__).resolve().parent.parent
+    base_dir = _get_pi4b_dir()
     p1 = base_dir / "apps" / "preset_app" / "presets" / "presets_dance.json"
     if p1.exists():
         return p1
@@ -77,14 +87,21 @@ ROM_POSES = load_dance_presets()
 
 def get_choreography_probabilities_path() -> Path:
     """Resolves the empirical choreography_probabilities.json file path."""
-    base_dir = Path(__file__).resolve().parent.parent
-    p1 = base_dir / "library" / "beat_bandit" / "choreography_probabilities.json"
+    app_dir = Path(__file__).resolve().parent.parent
+    p0 = app_dir / "library" / "choreography_probabilities.json"
+    if p0.exists():
+        return p0
+    base_dir = _get_pi4b_dir()
+    p1 = base_dir / "apps" / "beat_bandit" / "library" / "choreography_probabilities.json"
     if p1.exists():
         return p1
-    p2 = Path.home() / "so101" / "library" / "beat_bandit" / "choreography_probabilities.json"
+    p2 = base_dir / "library" / "beat_bandit" / "choreography_probabilities.json"
     if p2.exists():
         return p2
-    raise FileNotFoundError(f"choreography_probabilities.json not found at {p1} or {p2}")
+    p3 = Path.home() / "so101" / "library" / "beat_bandit" / "choreography_probabilities.json"
+    if p3.exists():
+        return p3
+    raise FileNotFoundError(f"choreography_probabilities.json not found at {p0}")
 
 
 def load_choreography_probabilities(filepath: Optional[str] = None) -> Dict[str, Any]:
@@ -185,14 +202,21 @@ def validate_probabilities_schema(data: Dict[str, Any], source_desc: str = "prob
 
 def get_choreo_settings_path() -> Path:
     """Resolves canonical choreo_settings.json file path."""
-    base_dir = Path(__file__).resolve().parent.parent
-    p1 = base_dir / "library" / "beat_bandit" / "choreo_settings.json"
+    app_dir = Path(__file__).resolve().parent.parent
+    p0 = app_dir / "library" / "choreo_settings.json"
+    if p0.exists():
+        return p0
+    base_dir = _get_pi4b_dir()
+    p1 = base_dir / "apps" / "beat_bandit" / "library" / "choreo_settings.json"
     if p1.exists():
         return p1
-    p2 = Path.home() / "so101" / "library" / "beat_bandit" / "choreo_settings.json"
+    p2 = base_dir / "library" / "beat_bandit" / "choreo_settings.json"
     if p2.exists():
         return p2
-    raise FileNotFoundError(f"choreo_settings.json not found at {p1} or {p2}")
+    p3 = Path.home() / "so101" / "library" / "beat_bandit" / "choreo_settings.json"
+    if p3.exists():
+        return p3
+    raise FileNotFoundError(f"choreo_settings.json not found at {p0}")
 
 
 def load_choreo_settings(filepath: Optional[str] = None) -> Dict[str, Any]:
@@ -296,6 +320,8 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
             seg_type = "lyric"
             if "type" in seg:
                 seg_type = str(seg["type"])
+            if seg_type == "breath":
+                continue
 
             is_edited = False
             if "is_user_edited" in seg:
@@ -400,16 +426,32 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
         for seg in sorted_lyrics:
             seg_st = float(seg["start_sec"])
             seg_et = float(seg["end_sec"])
+            gap_dur = seg_st - curr_time
+            gap_beats = sum(1 for b in beat_times if curr_time <= b <= seg_st)
 
-            if seg_st > curr_time + 0.2:
-                gap_name = "Intro" if curr_time == 0.0 else "Instrumental Break"
-                gap_chunks = sub_chunk_instrumental(curr_time, seg_st, gap_name)
-                master_blocks.extend(gap_chunks)
+            if curr_time == 0.0:
+                if gap_dur >= 1.5 or gap_beats >= 4:
+                    master_blocks.extend(sub_chunk_instrumental(curr_time, seg_st, "Intro"))
+                elif gap_dur > 0.0:
+                    seg["start_sec"] = 0.0
+                    seg["duration"] = round(seg_et, 2)
+                    seg["start_beat"] = 0
+                    seg["duration_beats"] = max(1, seg["end_beat"])
+                    seg["measure"] = 0
+            else:
+                if gap_dur >= 2.0 or gap_beats >= 4:
+                    master_blocks.extend(sub_chunk_instrumental(curr_time, seg_st, "Instrumental Break"))
+                elif gap_dur > 0.0 and master_blocks and master_blocks[-1].get("is_vocal"):
+                    prev_blk = master_blocks[-1]
+                    prev_blk["end_sec"] = round(seg_st, 2)
+                    prev_blk["duration"] = round(seg_st - float(prev_blk["start_sec"]), 2)
+                    prev_blk["end_beat"] = max(int(prev_blk["start_beat"]) + 1, int(seg["start_beat"]))
+                    prev_blk["duration_beats"] = int(prev_blk["end_beat"]) - int(prev_blk["start_beat"])
 
             master_blocks.append(seg)
             curr_time = max(curr_time, seg_et)
 
-        if curr_time < duration - 0.2:
+        if (duration - curr_time) >= 1.5:
             outro_chunks = sub_chunk_instrumental(curr_time, duration, "Outro")
             master_blocks.extend(outro_chunks)
 
@@ -458,14 +500,16 @@ def identify_climax_blocks(
         if "start_sec" in s and "end_sec" in s:
             e_sc = 0.5
             if "energy_score" in s:
-                e_sc = float(s["energy_score"])
+                raw_z = float(s["energy_score"])
+                # Map z-score [-1.5, +1.5] smoothly into [0.1, 1.0]
+                e_sc = max(0.1, min(1.0, round(0.5 + 0.3 * raw_z, 3)))
             s_tp = ""
             if "type" in s:
                 s_tp = str(s["type"])
             section_spans.append((
                 sec_to_beat_index(float(s["start_sec"]), beat_times),
                 sec_to_beat_index(float(s["end_sec"]), beat_times),
-                max(0.0, min(1.0, e_sc)),
+                e_sc,
                 s_tp.lower()
             ))
 
@@ -536,7 +580,26 @@ def identify_climax_blocks(
     return selected_ids
 
 
-CHOREO_SCHEMA_VERSION = "3.2.3"
+CHOREO_SCHEMA_VERSION = "3.4.0"
+
+
+def get_gantry_calibration() -> Tuple[int, int]:
+    """Resolves canonical Servo 8 (gantry_8) range_min and range_max from follower.json."""
+    base_dir = _get_pi4b_dir()
+    candidates = [
+        base_dir.parent / "config" / "follower.json",
+        base_dir / "config" / "follower.json",
+        Path.home() / "refactored_rover" / "config" / "follower.json",
+        Path.home() / "so101" / "config" / "follower.json",
+    ]
+    for fpath in candidates:
+        if fpath.exists():
+            with open(fpath, "r", encoding="utf-8-sig") as f:
+                cfg = json.load(f)
+            if "gantry_8" not in cfg or "range_min" not in cfg["gantry_8"] or "range_max" not in cfg["gantry_8"]:
+                raise KeyError(f"Fail-Fast Error: 'gantry_8' range_min/range_max missing in {fpath}")
+            return int(cfg["gantry_8"]["range_min"]), int(cfg["gantry_8"]["range_max"])
+    raise FileNotFoundError(f"Fail-Fast Error: follower.json not found in {candidates}")
 
 
 def compile_choreography_tracks(
@@ -660,14 +723,15 @@ def compile_choreography_tracks(
             stype = str(s["type"]).lower()
         e_score = 0.5
         if "energy_score" in s:
-            e_score = float(s["energy_score"])
+            raw_z = float(s["energy_score"])
+            e_score = max(0.1, min(1.0, round(0.5 + 0.3 * raw_z, 3)))
         sec_blocks.append({
             "id": f"sec_{idx + 1}",
             "name": stype.title(),
             "type": stype,
             "start_sec": round(st, 2),
             "end_sec": round(et, 2),
-            "energy_score": max(0.0, min(1.0, e_score)),
+            "energy_score": e_score,
         })
 
     prev_state = {
@@ -675,7 +739,11 @@ def compile_choreography_tracks(
         "gantry_pos_rom": 50.0,
         "spine_pose": "stand",
         "pedestal_rom": 50.0,
+        "sec_id": None,
     }
+
+    s8_rmin, s8_rmax = get_gantry_calibration()
+    s8_span = float(max(1, s8_rmax - s8_rmin))
 
     spine_moves = []
     s8_moves = []
@@ -704,33 +772,48 @@ def compile_choreography_tracks(
 
         sec = next((s for s in sec_blocks if s["start_sec"] <= b_st < s["end_sec"]), None)
         sec_energy = 0.5
+        sec_type = "verse"
+        sec_id = None
         if sec is not None:
             sec_energy = max(0.0, min(1.0, float(sec["energy_score"])))
+            sec_type = str(sec["type"]).lower() if "type" in sec else "verse"
+            sec_id = sec["id"] if "id" in sec else None
+
+        sec_changed = (sec_id is not None and sec_id != prev_state["sec_id"])
+        prev_state["sec_id"] = sec_id
 
         is_drop_hit = any(b_st <= d_t <= b_et for d_t in drop_times)
         drop_t_hit = next((d_t for d_t in drop_times if b_st <= d_t <= b_et), b_st)
 
         # 1. Track 8: Gantry Slider (S8)
         if blk_id in edited_moves_by_channel["s8_gantry"]:
-            s8_entry = edited_moves_by_channel["s8_gantry"][blk_id]
-            s8_moves.append(dict(s8_entry))
+            s8_entry = dict(edited_moves_by_channel["s8_gantry"][blk_id])
+            if "target_pos" in s8_entry and int(s8_entry["target_pos"]) >= s8_rmin:
+                rom_from_ticks = ((float(s8_entry["target_pos"]) - s8_rmin) / s8_span) * 100.0
+                s8_entry["target_pos_rom"] = round(max(0.0, min(100.0, rom_from_ticks)), 1)
+            elif "target_pos_rom" in s8_entry:
+                s8_entry["target_pos"] = int(round(s8_rmin + (float(s8_entry["target_pos_rom"]) / 100.0) * s8_span))
+            s8_moves.append(s8_entry)
             if "target_pos_rom" in s8_entry:
                 prev_state["gantry_pos_rom"] = float(s8_entry["target_pos_rom"])
         else:
             gan_cfg = probs["gantry_s8"]
+            cur_rom = float(prev_state["gantry_pos_rom"])
             if is_drop_hit:
                 if prev_state["gantry_moving"]:
                     g_mode = "glide_to_drop_hold"
-                    target_rom = float(gan_cfg["drop_targets_rom"][0] if prev_state["gantry_pos_rom"] < 50.0 else gan_cfg["drop_targets_rom"][1])
+                    if cur_rom < 50.0:
+                        target_rom = float(gan_cfg["drop_targets_rom"][0])
+                    else:
+                        target_rom = float(gan_cfg["drop_targets_rom"][1])
                     g_spd = int(gan_cfg["speeds"]["drop_hold"])
-                    prev_state["gantry_moving"] = False
-                    prev_state["gantry_pos_rom"] = target_rom
                 else:
                     g_mode = "hold_to_drop_glide"
-                    target_rom = float(gan_cfg["drop_targets_rom"][0] if prev_state["gantry_pos_rom"] < 50.0 else gan_cfg["drop_targets_rom"][1])
+                    if cur_rom < 50.0:
+                        target_rom = float(gan_cfg["drop_targets_rom"][0])
+                    else:
+                        target_rom = float(gan_cfg["drop_targets_rom"][1])
                     g_spd = int(gan_cfg["speeds"]["drop_glide"])
-                    prev_state["gantry_moving"] = True
-                    prev_state["gantry_pos_rom"] = target_rom
             else:
                 move_prob = float(gan_cfg["non_drop_move_probability"])
                 full_glide_p = float(gan_cfg["move_type_probabilities"]["full_glide"])
@@ -739,39 +822,74 @@ def compile_choreography_tracks(
                     sub_r = rng.random()
                     if sub_r < full_glide_p:
                         g_mode = "full_glide"
-                        prev_state["gantry_moving"] = True
                     elif sub_r < (full_glide_p + early_step_p):
                         g_mode = "early_step"
-                        prev_state["gantry_moving"] = False
                     else:
                         g_mode = "late_step"
-                        prev_state["gantry_moving"] = True
 
-                    if prev_state["gantry_pos_rom"] <= 50.0:
+                    if cur_rom <= 50.0:
                         target_rom = round(rng.uniform(float(gan_cfg["normal_targets_rom_right"][0]), float(gan_cfg["normal_targets_rom_right"][1])), 1)
                     else:
                         target_rom = round(rng.uniform(float(gan_cfg["normal_targets_rom_left"][0]), float(gan_cfg["normal_targets_rom_left"][1])), 1)
                     min_spd = int(gan_cfg["speeds"]["min_glide"])
                     max_spd = int(gan_cfg["speeds"]["max_glide"])
                     g_spd = int(min_spd + (max_spd - min_spd) * sec_energy)
-                    prev_state["gantry_pos_rom"] = target_rom
                 else:
                     g_mode = "hold"
-                    target_rom = prev_state["gantry_pos_rom"]
+                    target_rom = cur_rom
                     g_spd = int(gan_cfg["speeds"]["hold"])
-                    prev_state["gantry_moving"] = False
 
-                s8_moves.append({
-                    "id": f"s8_{blk_id}",
-                    "block_id": blk_id,
-                    "name": f"{blk_name} Rail {g_mode.replace('_', ' ').title()} ({target_rom:.0f}%)",
-                    "mode": g_mode,
-                    "start_sec": b_st,
-                    "end_sec": b_et,
-                    "target_pos_rom": float(target_rom),
-                    "speed": int(max(200, min(800, g_spd))),
-                    "drop_sec": drop_t_hit if is_drop_hit else None,
-                })
+            # Enforce physical duration constraints so Mode 3 relative step moves never overrun
+            # the block window and stomp subsequent blocks.
+            if g_mode != "hold":
+                if g_mode == "hold_to_drop_glide":
+                    avail_sec = (b_et - drop_t_hit) - 0.35
+                elif g_mode == "late_step":
+                    avail_sec = (0.65 * b_dur) - 0.35
+                else:
+                    avail_sec = b_dur - 0.35
+
+                if avail_sec < 0.5:
+                    g_mode = "hold"
+                    target_rom = cur_rom
+                    g_spd = int(gan_cfg["speeds"]["hold"])
+                else:
+                    req_ticks = abs(target_rom - cur_rom) / 100.0 * s8_span
+                    if req_ticks / max(1.0, float(g_spd)) > avail_sec:
+                        needed_spd = int(math.ceil(req_ticks / avail_sec))
+                        g_spd = min(800, max(g_spd, needed_spd))
+                    max_ticks = float(g_spd) * avail_sec
+                    max_rom_delta = (max_ticks / s8_span) * 100.0
+                    if abs(target_rom - cur_rom) > max_rom_delta:
+                        direction = 1.0 if target_rom >= cur_rom else -1.0
+                        target_rom = round(cur_rom + direction * max_rom_delta, 1)
+                        target_rom = max(10.0, min(90.0, target_rom))
+                    if abs(target_rom - cur_rom) < 5.0:
+                        g_mode = "hold"
+                        target_rom = cur_rom
+                        g_spd = int(gan_cfg["speeds"]["hold"])
+
+            prev_state["gantry_moving"] = g_mode in ("hold_to_drop_glide", "full_glide", "late_step")
+            prev_state["gantry_pos_rom"] = float(target_rom)
+
+            if is_drop_hit:
+                drop_sec_val = drop_t_hit
+            else:
+                drop_sec_val = None
+
+            target_ticks = int(round(s8_rmin + (float(target_rom) / 100.0) * s8_span))
+            s8_moves.append({
+                "id": f"s8_{blk_id}",
+                "block_id": blk_id,
+                "name": f"{blk_name} Rail {g_mode.replace('_', ' ').title()} ({target_rom:.0f}%)",
+                "mode": g_mode,
+                "start_sec": b_st,
+                "end_sec": b_et,
+                "target_pos_rom": float(target_rom),
+                "target_pos": target_ticks,
+                "speed": int(max(200, min(800, g_spd))),
+                "drop_sec": drop_sec_val,
+            })
 
         # 2. Track 6: Singing Jaw (S6)
         if blk_id in edited_moves_by_channel["s6_jaw"]:
@@ -907,10 +1025,10 @@ def compile_choreography_tracks(
                 "pattern": spine_pattern,
                 "head_pitch": head_pitch_mode,
                 "neck_pitch_rom": neck_pitch_rom,
-                "start_beat": b["start_beat"],
-                "end_beat": b["end_beat"],
-                "duration_beats": b["duration_beats"],
-                "measure": b["measure"],
+                "start_beat": blk["start_beat"],
+                "end_beat": blk["end_beat"],
+                "duration_beats": blk["duration_beats"],
+                "measure": blk["measure"],
                 "start_sec": b_st,
                 "end_sec": b_et,
                 "transition_sec": trans_sec,
@@ -928,87 +1046,101 @@ def compile_choreography_tracks(
             prev_state["pedestal_rom"] = float(custom_s7["target_pos_rom"])
         else:
             ped_cfg = probs["pedestal_s7"]
-            prev_blk_vocal = False
-            if blk_idx > 0 and "is_vocal" in timeline_blocks[blk_idx - 1]:
-                prev_blk_vocal = bool(timeline_blocks[blk_idx - 1]["is_vocal"])
-            is_vocal_start = is_vocal and (blk_idx == 0 or not prev_blk_vocal)
             cur_p = prev_state["pedestal_rom"]
             vocal_shift_p = float(ped_cfg["vocal_start_shift_probability"])
             left_rom = float(ped_cfg["target_rom"]["shift_left"])
             right_rom = float(ped_cfg["target_rom"]["shift_right"])
             center_rom = float(ped_cfg["target_rom"]["center"])
+            is_final_block = (blk_idx == len(timeline_blocks) - 1)
 
-            if is_vocal_start:
-                # Vocal line kick-off: trigger gentle physical shift with configured probability
-                snap_r = rng.random()
-                if snap_r < vocal_shift_p:
-                    # Choose a subtle contrasting target angle (+/-21.6 deg)
+            if is_final_block and sec_type == "outro":
+                # Smoothly return home on the final outro block
+                p_mode = "return_center" if cur_p != center_rom else "center_hold"
+                target_p_rom = center_rom
+                trans_beats = float(ped_cfg["transition_beats"]["return_center"])
+            else:
+                # Evaluate stage shifts across every phrase block, boosting on section changes, choruses, drops, and instrumental breaks
+                shift_prob = vocal_shift_p
+                if is_drop_hit or sec_changed:
+                    shift_prob = min(0.90, max(0.75, vocal_shift_p * 1.5))
+                elif not is_vocal:
+                    # Instrumental break: work the stage actively instead of freezing at center
+                    shift_prob = min(0.85, max(0.70, vocal_shift_p * 1.4))
+                elif sec_type in ("chorus", "drop", "climax", "solo"):
+                    shift_prob = min(0.80, vocal_shift_p * 1.25)
+
+                if rng.random() < shift_prob:
                     if cur_p == center_rom:
                         target_p_rom = left_rom if rng.random() < 0.5 else right_rom
                         p_mode = "shift_left" if target_p_rom == left_rom else "shift_right"
                     elif cur_p < center_rom:
-                        target_p_rom = right_rom if rng.random() < 0.65 else center_rom
+                        target_p_rom = right_rom if rng.random() < 0.72 else center_rom
                         p_mode = "shift_right" if target_p_rom == right_rom else "center"
                     else:
-                        target_p_rom = left_rom if rng.random() < 0.65 else center_rom
+                        target_p_rom = left_rom if rng.random() < 0.72 else center_rom
                         p_mode = "shift_left" if target_p_rom == left_rom else "center"
                     trans_beats = float(ped_cfg["transition_beats"]["vocal_shift"])
                 else:
                     p_mode = "hold"
                     target_p_rom = cur_p
                     trans_beats = float(ped_cfg["transition_beats"]["hold"])
-            elif is_vocal:
-                # Continuing vocal line: hold pedestal steady for singing presence
-                p_mode = "hold"
-                target_p_rom = cur_p
-                trans_beats = float(ped_cfg["transition_beats"]["hold"])
-            else:
-                # Instrumental break / pause / intro / outro: smoothly return to center stage
-                if cur_p != center_rom:
-                    p_mode = "return_center"
-                    target_p_rom = center_rom
-                    trans_beats = float(ped_cfg["transition_beats"]["return_center"])
-                else:
-                    p_mode = "center_hold"
-                    target_p_rom = center_rom
-                    trans_beats = float(ped_cfg["transition_beats"]["hold"])
 
             prev_state["pedestal_rom"] = target_p_rom
             sec_per_beat = (60.0 / bpm)
             p_trans = float(trans_beats * sec_per_beat)
+            target_deg = round((float(target_p_rom) - 50.0) * 2.7, 1)
 
             s7_moves.append({
                 "id": f"s7_{blk_id}",
                 "block_id": blk_id,
                 "name": f"{blk_name} Pedestal ({p_mode.replace('_', ' ').title()})",
                 "mode": p_mode,
-                "start_beat": b["start_beat"],
-                "end_beat": b["end_beat"],
-                "duration_beats": b["duration_beats"],
-                "measure": b["measure"],
+                "start_beat": blk["start_beat"],
+                "end_beat": blk["end_beat"],
+                "duration_beats": blk["duration_beats"],
+                "measure": blk["measure"],
                 "start_sec": b_st,
                 "end_sec": b_et,
                 "target_pos_rom": float(target_p_rom),
+                "target_pct": float(target_p_rom),
+                "target_deg": target_deg,
                 "transition_sec": p_trans,
                 "transition_beats": trans_beats,
             })
 
-        # 6. Track 1: Hips / Torso Pan (S1)
+        # 6. Track 1: Hips / Torso Pan & Groove (S1)
         if blk_id in edited_moves_by_channel["s1_torso"]:
             s1_moves.append(dict(edited_moves_by_channel["s1_torso"][blk_id]))
         else:
             torso_cfg = probs["torso_s1"]
             counter_p = float(torso_cfg["audience_counter_probability"])
             facing_mode = "audience_counter" if rng.random() < counter_p else "base_aligned"
+
+            if is_drop_hit or sec_type in ("chorus", "drop", "climax", "solo"):
+                groove_intensity = 1.0
+                facing_mode = "audience_counter"
+            elif not is_vocal and sec_type not in ("intro", "outro"):
+                groove_intensity = 1.0
+            elif sec_type in ("intro", "outro") and not is_vocal and sec_energy < 0.35:
+                groove_intensity = 0.0
+                facing_mode = "base_aligned"
+            elif facing_mode == "audience_counter" and sec_energy >= 0.65 and rng.random() < 0.45:
+                groove_intensity = 1.0
+            elif facing_mode == "base_aligned" and sec_energy < 0.30:
+                groove_intensity = 0.0
+            else:
+                groove_intensity = 0.5
+
             s1_moves.append({
                 "id": f"s1_{blk_id}",
                 "block_id": blk_id,
                 "name": f"{blk_name} Hips ({facing_mode.replace('_', ' ').title()})",
                 "facing_mode": facing_mode,
-                "start_beat": b["start_beat"],
-                "end_beat": b["end_beat"],
-                "duration_beats": b["duration_beats"],
-                "measure": b["measure"],
+                "groove_intensity": float(groove_intensity),
+                "start_beat": blk["start_beat"],
+                "end_beat": blk["end_beat"],
+                "duration_beats": blk["duration_beats"],
+                "measure": blk["measure"],
                 "start_sec": b_st,
                 "end_sec": b_et,
             })
@@ -1048,13 +1180,14 @@ def compile_choreography_tracks(
                 "name": f"{blk_name} Tilt ({tilt_mode.replace('_', ' ').title()})",
                 "tilt_mode": tilt_mode,
                 "tilt_rom": float(tilt_rom),
+                "tilt_deg": round((float(tilt_rom) - 50.0) * 0.5, 1),
                 "pulse_duration_sec": float(pulse_dur),
                 "roll_amplitude": float(roll_amp),
                 "roll_freq_hz": float(roll_freq),
-                "start_beat": b["start_beat"],
-                "end_beat": b["end_beat"],
-                "duration_beats": b["duration_beats"],
-                "measure": b["measure"],
+                "start_beat": blk["start_beat"],
+                "end_beat": blk["end_beat"],
+                "duration_beats": blk["duration_beats"],
+                "measure": blk["measure"],
                 "start_sec": b_st,
                 "end_sec": b_et,
             })

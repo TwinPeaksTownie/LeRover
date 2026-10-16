@@ -83,7 +83,7 @@ class MultiServoCommand(BaseModel):
     app_name: str
     targets: Dict[Any, float]
     duration: Optional[float] = None
-    acc: Optional[int] = 50
+    acc: Optional[int] = None
     speed: Optional[int] = None
 
 @router.post("/multi_servo")
@@ -95,7 +95,7 @@ async def set_multi_servo(cmd: MultiServoCommand, request: Request):
         raise HTTPException(status_code=403, detail="App does not have control lock")
         
     if hasattr(backend, "set_multi_servo_targets"):
-        backend.set_multi_servo_targets(cmd.targets, duration=cmd.duration, acc=cmd.acc or 50, speed=cmd.speed)
+        backend.set_multi_servo_targets(cmd.targets, duration=cmd.duration, acc=cmd.acc, speed=cmd.speed)
     else:
         for sid, target in cmd.targets.items():
             backend.set_servo_target(int(sid), target)

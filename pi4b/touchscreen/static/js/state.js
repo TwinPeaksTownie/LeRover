@@ -41,7 +41,7 @@ export let isDrawerOpen = false;
 export let registeredAppsList = [];
 export let activeBreadcrumbs = ['APPS'];
 export let auxCalibrationData = null;
-export let gantryLimits = { min: 100, max: 4700, center: 2400 };
+export let gantryLimits = { min: 150, max: 4700, center: 2425 };
 export function setGantryLimits(val) {
     if (val && typeof val === 'object') {
         gantryLimits = { ...gantryLimits, ...val };
@@ -76,6 +76,10 @@ export let currentCustomPoseJoints = {
     wrist_flex: 56.61,
     wrist_roll: 0.0
 };
+export let activeDirectorSessionId = null;
+export let activeDirectorBrief = null;
+export function setActiveDirectorSessionId(val) { activeDirectorSessionId = val; }
+export function setActiveDirectorBrief(val) { activeDirectorBrief = val; }
 
 export let currentConfig = {
     clack_threshold: 5200,
