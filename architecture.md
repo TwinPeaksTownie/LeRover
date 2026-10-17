@@ -14,8 +14,8 @@
 │   └── systemd/                # The actual .service templates (MUST be manually copied to /etc/systemd/system)
 │       ├── backend.service     # WorkingDirectory=/home/carson/refactored_rover/pi4b/daemon
 │       ├── touchscreen.service 
-│       ├── joycon_app.service
-│       └── vosk-server.service # Standby ASR daemon (WorkingDirectory=/home/carson/vosk_server)
+│       ├── joycon-service.service
+│       └── vosk-server.service # Standby ASR daemon (WorkingDirectory=/home/carson/refactored_rover)
 ├── firmware/                   # Firmware code for the rover chassis
 ├── tools/                      # Execution tools
 │   ├── deploy_to_pi.py         # The deployment script CLI wrapper

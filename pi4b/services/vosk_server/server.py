@@ -39,7 +39,8 @@ logging.basicConfig(
 logger = logging.getLogger("VoskStandbyServer")
 
 CONFIG_PATH_CANDIDATES = [
-    Path(__file__).resolve().parent.parent.parent / "config" / "vosk_config.json",
+    Path(__file__).resolve().parent.parent.parent.parent / "config" / "vosk_config.json",
+    Path("/home/carson/refactored_rover/config/vosk_config.json"),
     Path("/home/carson/vosk_server/vosk_config.json"),
     Path(__file__).resolve().parent / "vosk_config.json",
 ]
@@ -185,10 +186,10 @@ class VoskHTTPHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({"error": "Vosk model is still loading into memory"}).encode("utf-8"))
             return
 
-        content_length_str = self.headers.get("Content-Length")
-        if not content_length_str:
+        if "Content-Length" not in self.headers:
             self.send_error(400, "Content-Length header required")
             return
+        content_length_str = self.headers["Content-Length"]
 
         try:
             length = int(content_length_str)
@@ -197,16 +198,15 @@ class VoskHTTPHandler(BaseHTTPRequestHandler):
             self.send_error(400, f"Failed to read audio payload: {e}")
             return
 
-        grammar_hdr = self.headers.get("X-Grammar")
         sample_rate = CONFIG["sample_rate"]
 
         import vosk
 
         t_rec0 = time.time()
         with _rec_lock:
-            if grammar_hdr:
+            if "X-Grammar" in self.headers:
                 try:
-                    words = [w.strip() for w in grammar_hdr.split(",") if w.strip()]
+                    words = [w.strip() for w in self.headers["X-Grammar"].split(",") if w.strip()]
                     grammar_json = json.dumps(words)
                     rec = vosk.KaldiRecognizer(_model, sample_rate, grammar_json)
                 except Exception as e:
@@ -218,7 +218,7 @@ class VoskHTTPHandler(BaseHTTPRequestHandler):
             rec.SetWords(False)
             rec.AcceptWaveform(audio_bytes)
             final_res = json.loads(rec.FinalResult())
-            transcript = final_res.get("text", "").strip()
+            transcript = final_res["text"].strip()
 
         latency_ms = round((time.time() - t_rec0) * 1000.0, 1)
         resp = {

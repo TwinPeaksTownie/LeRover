@@ -5,9 +5,9 @@ After=network.target graphical.target
 [Service]
 Type=simple
 User=carson
-WorkingDirectory=/home/carson/vosk_server
+WorkingDirectory=/home/carson/refactored_rover
 ExecStartPre=/bin/sleep 5
-ExecStart=/usr/bin/python3 /home/carson/vosk_server/server.py
+ExecStart=/usr/bin/python3 pi4b/services/vosk_server/server.py
 Restart=always
 RestartSec=5
 TimeoutStartSec=300
