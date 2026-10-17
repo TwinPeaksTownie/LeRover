@@ -41,3 +41,10 @@
   - Add periodic mid-track torque assertions (every 100 frames / 2.0s) on Servos 1-8 to recover from transient voltage drops.
   - Bind `beat_bandit_app` to `app_manager` and invoke `stop_and_center()` synchronously inside `stop_active_app()`.
   - Trap SIGINT in `app.py` `__main__` and dispatch `/api/apps/beat_bandit/stop`.
+
+## 2026-10-17: Telemetry Bus Voltage Flicker During Motion Commands
+- **Component**: `pi4b/daemon/backend.py`, `pi4b/daemon/routers/motors.py`
+- **Root Cause**:
+  When Joy-Con teleoperation or motion commands are active, `backend.py` aborts the 4 Hz servo telemetry polling loop early to prevent UART packet collisions. When aborted before completing a full sweep across all servos, `volt_samples` is empty. The code previously set `self.bus_voltage = None` on empty sample sets, causing `motors.py` to evaluate `battery_volts = 0.0` and `power_mode = NO_12V`, resulting in momentary red screen battery flashes during Joy-Con button presses or holds.
+- **Architectural Decision**:
+  `backend.py` must retain the last known valid `bus_voltage` during mid-cycle bus yields. Only reset `self.bus_voltage = None` if all servos are confirmed disconnected or on hardware communication failure.
