@@ -31,10 +31,17 @@ async def release_lock(req: LockRequest, request: Request):
 
 class AppStartRequest(BaseModel):
     name: str
+    track_id: Optional[str] = None
 
 @router.post("/start")
 async def start_app(req: AppStartRequest, request: Request):
-    ok = request.app.state.app_manager.launch_app(req.name)
+    extra_env = {"AUTOPLAY_TRACK_ID": req.track_id} if req.track_id else None
+    ok = request.app.state.app_manager.launch_app(req.name, extra_env=extra_env)
+    if ok and req.track_id and req.name in ("beat_bandit", "beat_bandit_app"):
+        bb_app = get_beat_bandit_app(request)
+        backend = request.app.state.backend
+        request.app.state.app_manager.request_control("beat_bandit", priority=10)
+        bb_app.start_track_by_url_or_id(backend=backend, url_or_id=req.track_id)
     return {"status": "started" if ok else "failed", "app": req.name}
 
 @router.post("/stop")

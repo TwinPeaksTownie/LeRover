@@ -677,6 +677,20 @@ export function updateTelemetryUI(data) {
         if (runningAppObj) activeAppName = runningAppObj.name;
     }
     const currentApp = activeAppName;
+
+    if (currentApp && window._lastAutoNavigatedApp !== currentApp) {
+        window._lastAutoNavigatedApp = currentApp;
+        if (currentApp === 'beat_bandit_app' || currentApp === 'beat_bandit') {
+            switchTab('apps');
+            openAppsSubView('beat_bandit');
+        } else if (currentApp === 'listener_app') {
+            switchTab('apps');
+            openAppsSubView('listener');
+        } else if (currentApp === 'clack_pose_app' || currentApp === 'piranha_pose_app' || currentApp === 'preset_app') {
+            switchTab('apps');
+            openAppsSubView('clacker');
+        }
+    }
     const telemLeader = ht.leader;
 
     setIsStudioRunning(currentApp === 'servo_studio_app');

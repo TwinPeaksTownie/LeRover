@@ -725,7 +725,23 @@ class BeatBanditApp(BaseApp):
 
 if __name__ == "__main__":
     import signal
+    import urllib.request
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s [%(name)s]: %(message)s")
+
+    autoplay_track = os.environ.get("AUTOPLAY_TRACK_ID")
+    if autoplay_track:
+        logging.info(f"Triggering auto-play for track '{autoplay_track}' via daemon API...")
+        try:
+            req = urllib.request.Request(
+                "http://127.0.0.1:8085/api/apps/beat_bandit/start",
+                data=json.dumps({"track_id": autoplay_track}).encode("utf-8"),
+                headers={"Content-Type": "application/json"}
+            )
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                logging.info(f"Auto-play started successfully: {resp.status}")
+        except Exception as e:
+            logging.error(f"Failed to trigger auto-play via daemon API: {e}")
+
     stop_evt = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop_evt.set())
     signal.signal(signal.SIGTERM, lambda *_: stop_evt.set())

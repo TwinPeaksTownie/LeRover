@@ -297,30 +297,19 @@ class ActionDispatcher:
                     app.app_manager.switch_app("beat_bandit_app", on_started=_on_bb_started)
                     return True
                 else:
-                    def _launch_bb_rest():
-                        try:
-                            import urllib.request, json
-                            port = int(self.config["network"]["pi4b_port"])
-                            # 1. Switch active app to beat_bandit_app
-                            req_switch = urllib.request.Request(
-                                f"http://127.0.0.1:{port}/api/apps/start",
-                                data=json.dumps({"name": "beat_bandit_app"}).encode("utf-8"),
-                                headers={"Content-Type": "application/json"}
-                            )
-                            with urllib.request.urlopen(req_switch, timeout=2.0):
-                                pass
-
-                            # 2. Trigger auto-play of target track
-                            req_play = urllib.request.Request(
-                                f"http://127.0.0.1:{port}/api/apps/beat_bandit/start",
-                                data=json.dumps({"track_id": track_id}).encode("utf-8"),
-                                headers={"Content-Type": "application/json"}
-                            )
-                            with urllib.request.urlopen(req_play, timeout=5.0):
-                                pass
-                        except Exception as e:
-                            logger.error("Failed launching beat_bandit_app via REST: %s", e)
-                    threading.Thread(target=_launch_bb_rest, daemon=True).start()
+                    try:
+                        import urllib.request, json
+                        port = int(self.config["network"]["pi4b_port"])
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/api/apps/start",
+                            data=json.dumps({"name": "beat_bandit_app", "track_id": track_id}).encode("utf-8"),
+                            headers={"Content-Type": "application/json"}
+                        )
+                        with urllib.request.urlopen(req, timeout=5.0):
+                            pass
+                        logger.info("Successfully requested transition to beat_bandit_app for track '%s'", track_id)
+                    except Exception as e:
+                        logger.error("Failed launching beat_bandit_app via REST: %s", e)
                     app.stop()
                     return True
             else:

@@ -201,7 +201,7 @@ class AppManager:
                     logger.error("Failed to load app config from %s: %s", cfg_path, e)
         return discovered
 
-    def launch_app(self, app_name: str) -> bool:
+    def launch_app(self, app_name: str, extra_env: Optional[dict] = None) -> bool:
         self.stop_active_app(send_sigint=True)
 
         script = None
@@ -220,6 +220,8 @@ class AppManager:
         try:
             env = dict(os.environ)
             env["PYTHONPATH"] = f"{self.repo_root}:{os.path.join(self.repo_root, 'pi4b')}"
+            if extra_env:
+                env.update(extra_env)
             proc = subprocess.Popen([sys.executable, script], env=env)
             with self._lock:
                 self.active_proc = proc
