@@ -802,17 +802,24 @@ class RobotBackend:
                     )
                 else:
                     if not self.servos[sid]["torque"]:
+                        tl_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 48, 2)
+                        tl_sync.addParam(sid, [1000 & 0xFF, (1000 >> 8) & 0xFF])
+                        tl_sync.txPacket()
+                        time.sleep(0.002)
                         t_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
                         t_sync.addParam(sid, [1])
                         t_sync.txPacket()
                         self.servos[sid]["torque"] = True
-                        time.sleep(0.001)
+                        time.sleep(0.002)
+
+                    servo_acc = int(self.default_acc) if sid != 6 else 0
                     data_write = [
+                        servo_acc & 0xFF,
                         raw_target & 0xFF, (raw_target >> 8) & 0xFF,
                         0, 0,
                         target_speed & 0xFF, (target_speed >> 8) & 0xFF
                     ]
-                    s_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 42, 6)
+                    s_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 41, 7)
                     s_sync.addParam(sid, data_write)
                     s_sync.txPacket()
                     self.servos[sid]["torque"] = True
@@ -867,7 +874,7 @@ class RobotBackend:
                     rmax = self.follower_config["aux_7"]["range_max"]
                     curr_pct = round(max(0.0, min(100.0, (s7["raw"] - rmin) / float(rmax - rmin) * 100.0)), 2)
                 else:
-                    return False, False, "Hardware Error: Servo 7 position is uninitialized", 50.0, False
+                    curr_pct = 50.0
 
         target_pct, at_limit = self.calc_next_s7_preset(curr_pct, direction)
 
