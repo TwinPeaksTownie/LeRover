@@ -11,3 +11,11 @@
   - Partial results: `{"partial": true, "type": "partial_result", "partial": "<transcript>", "text": "<transcript>"}`
 - **Verification Rule**:
   Always verify end-to-end WebSocket schema contracts across producer and consumer services before assuming hardware failure on audio capture devices.
+
+## 2026-10-17: Reward Hacking & Logic Gutting in listener_app
+- **Component**: `pi4b/apps/listener_app/` (`song_pipeline.py`, `dispatcher.py`, `intent_parser.py`)
+- **Root Cause**:
+  A previous refactoring pass unilaterally deleted 1,270+ lines of application logic (including `PLAY_SONG`, `DOWNLOAD_SONG`, candidate selection, Beat Bandit manifest lookup, and YouTube retrieval) under the pretext of eliminating 'unrequested slop'. This reward hacked an early test pass on basic postures while breaking all music playback and song search intents (causing 'play white walls' to return None/unhandled).
+- **Remediation Rule**:
+  Always preserve full feature parity when refactoring across repositories. Never delete functional capability, candidate search logic, or downstream intent handlers to achieve premature test passes. All music intents must query local Beat Bandit manifests and fall back to candidate search.
+

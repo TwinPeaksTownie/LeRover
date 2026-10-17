@@ -97,11 +97,47 @@ class ListenerApp:
         self.sub_socket.connect("tcp://127.0.0.1:5556")
         self.sub_socket.setsockopt_string(zmq.SUBSCRIBE, "")
 
+        self._selection_lock = threading.Lock()
         self.prev_btn_b = True  # Assume pressed on startup until proven released
+        self.prev_btn_a = False
+        self.prev_dpad_up = False
+        self.prev_dpad_down = False
         self.release_guarded = False  # Armed only after seeing explicit release
         self.last_trigger_time = 0.0
         self.debounce_sec = float(self.config["execution"]["btn_debounce_sec"])
         self.last_lock_refresh = 0.0
+
+    @property
+    def search_results(self) -> list:
+        return self.dispatcher.search_results
+
+    @search_results.setter
+    def search_results(self, val: list) -> None:
+        self.dispatcher.search_results = val
+
+    @property
+    def selected_index(self) -> int:
+        return self.dispatcher.selected_index
+
+    @selected_index.setter
+    def selected_index(self, val: int) -> None:
+        self.dispatcher.selected_index = val
+
+    @property
+    def search_query(self) -> str:
+        return self.dispatcher.search_query
+
+    @search_query.setter
+    def search_query(self, val: str) -> None:
+        self.dispatcher.search_query = val
+
+    @property
+    def last_analyzed_track(self) -> Optional[dict]:
+        return self.dispatcher.last_analyzed_track
+
+    @last_analyzed_track.setter
+    def last_analyzed_track(self, val: Optional[dict]) -> None:
+        self.dispatcher.last_analyzed_track = val
 
     def _post(self, endpoint: str, data: dict, timeout: float = 0.5) -> None:
         def _send():
@@ -143,7 +179,22 @@ class ListenerApp:
     def _process_joycon_report(self, state: dict) -> None:
         btns = state["buttons"] if "buttons" in state else {}
         btn_b = bool(btns["b"] if "b" in btns else (btns["B"] if "B" in btns else False))
+        btn_a = bool(btns["a"] if "a" in btns else (btns["A"] if "A" in btns else False))
+        dpad_up = bool(btns["dpad_up"] if "dpad_up" in btns else (btns["up"] if "up" in btns else False))
+        dpad_down = bool(btns["dpad_down"] if "dpad_down" in btns else (btns["down"] if "down" in btns else False))
         now = time.time()
+
+        if self.state == "SELECTING":
+            if btn_a and not self.prev_btn_a:
+                logger.info("🔘 Button A pressed in SELECTING state: confirming track analysis")
+                self.dispatcher.trigger_analysis(app=self)
+            elif btn_b and not self.prev_btn_b:
+                logger.info("🔘 Button B pressed in SELECTING state: cancelling selection")
+                self.dispatcher.cancel_selection(app=self)
+            elif dpad_up and not self.prev_dpad_up:
+                self.dispatcher.navigate_selection(-1, app=self)
+            elif dpad_down and not self.prev_dpad_down:
+                self.dispatcher.navigate_selection(1, app=self)
 
         # Arm trigger only after seeing an explicit release (release guard)
         if not btn_b:
@@ -158,6 +209,9 @@ class ListenerApp:
                 self.start_listen_event.set()
 
         self.prev_btn_b = btn_b
+        self.prev_btn_a = btn_a
+        self.prev_dpad_up = dpad_up
+        self.prev_dpad_down = dpad_down
 
     def _zmq_listener_loop(self) -> None:
         """Background listener draining Joy-Con ZMQ state."""
@@ -219,7 +273,8 @@ class ListenerApp:
             if captured:
                 self.state = "PROCESSING"
                 self._play_chime("commit")
-                transcript = session.finish(drain_timeout_sec=1.5)
+                drain_sec = float(self.config["asr"]["drain_timeout_sec"])
+                transcript = session.finish(drain_timeout_sec=drain_sec)
 
                 if transcript:
                     self.transcript = transcript
@@ -247,9 +302,11 @@ class ListenerApp:
             self._play_chime("error")
             self.action_taken = "No command recognized. Press Button B to speak"
         elif turn_success:
-            self.action_taken = f"{self.action_taken}. Press Button B to speak"
+            if self.state not in ("SELECTING", "SEARCHING", "ANALYZING"):
+                self.action_taken = f"{self.action_taken}. Press Button B to speak"
 
-        self.state = "IDLE"
+        if self.state not in ("SELECTING", "SEARCHING", "ANALYZING"):
+            self.state = "IDLE"
         self.abort_listen_event.clear()
         self.start_listen_event.clear()
 
