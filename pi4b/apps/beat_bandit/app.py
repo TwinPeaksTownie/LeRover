@@ -176,7 +176,7 @@ class BeatBanditApp(BaseApp):
 
 
     def teardown(self, backend: RobotBackend) -> None:
-        self.stop_dance()
+        self.stop_dance(release_control=True)
 
     def get_status(self) -> Dict[str, Any]:
         if self.player and self.player.is_playing:
@@ -451,19 +451,19 @@ class BeatBanditApp(BaseApp):
         self.current_state = "DANCING"
         self.player.start()
 
-    def stop_dance(self) -> None:
+    def stop_dance(self, release_control: bool = False) -> None:
         if self.player:
             self.player.stop()
             self.player = None
         self.audio_client.stop_playback()
         self.current_state = "IDLE"
-        if hasattr(self, "app_manager") and self.app_manager:
+        if release_control and hasattr(self, "app_manager") and self.app_manager:
             self.app_manager.release_control("beat_bandit")
 
     def stop_and_center(self, backend: RobotBackend) -> None:
         """Stops active choreography, halts audio on Pi 4B, and dynamically homes Servos 1-8."""
         self.logger.info("🛑 stop_and_center requested! Halting choreography and centering actuators...")
-        self.stop_dance()
+        self.stop_dance(release_control=True)
 
         # Dynamic Calibration: Servos 1-6 loaded from presets_dance.json["stand"]
         poses = load_dance_presets()
@@ -747,5 +747,17 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: stop_evt.set())
     while not stop_evt.is_set():
         time.sleep(0.5)
+
+    logging.info("Beat Bandit received exit signal. Dispatching stop_and_center to daemon API...")
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:8085/api/apps/beat_bandit/stop",
+            data=b"{}",
+            headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            logging.info(f"Beat Bandit cleanly stopped via daemon API on signal: {resp.status}")
+    except Exception as e:
+        logging.warning(f"Failed to dispatch stop to daemon API on signal: {e}")
 
 

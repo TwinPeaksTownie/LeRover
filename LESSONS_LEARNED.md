@@ -27,4 +27,17 @@
 - **Architectural Decision**:
   All 13 tracks must be compiled with v3.4.0 kinematics and local repo paths (`/home/carson/refactored_rover/pi4b/apps/beat_bandit/library/<id>.wav`). Intent transitions must trigger `POST /api/apps/beat_bandit/start` with payload `{"track_id": track_id}`.
 
-
+## 2026-10-17: Ghost Playback Threads, Double Invocation, and Universal Y Gesture Lifecycle
+- **Component**: `pi4b/apps/beat_bandit/`, `pi4b/daemon/app_manager.py`, `pi4b/daemon/routers/apps.py`
+- **Root Cause**:
+  1. `start_app` in `routers/apps.py` passed `AUTOPLAY_TRACK_ID` to `app.py` while directly executing `start_track_by_url_or_id`. When spawned, `app.py` sent a second `POST /api/apps/beat_bandit/start` request 200ms later, triggering duplicate track launch and conflicting playback loops.
+  2. `player.stop()` joined with an insufficient 1.5s timeout while `finally:` was waiting up to 4.5s for gantry settlement, leaking a ghost 50 Hz thread that collided on the serial bus.
+  3. `finally:` prematurely cleared `_choreo_active = False` before homing frames were sent, enabling the background telemetry poller to contend with homing writes.
+  4. `_handle_player_finish` unconditionally called `release_control("beat_bandit")` even during explicit track switches, activating the daemon's idle torque relax watchdog mid-song.
+  5. Universal Joy-Con gesture `Y_CLICK` sent SIGINT to `app.py`'s dummy subprocess without invoking `stop_dance()` or `stop_and_center()` on the daemon's internal `BeatBanditApp` instance.
+- **Architectural Decision**:
+  - `ChoreographyPlayer.stop()` must join up to 3.5s and `finally:` must bound gantry wait on stop.
+  - Suppress `on_finish_callback` during explicit track stop (`not self._stop_event.is_set()`).
+  - Add periodic mid-track torque assertions (every 100 frames / 2.0s) on Servos 1-8 to recover from transient voltage drops.
+  - Bind `beat_bandit_app` to `app_manager` and invoke `stop_and_center()` synchronously inside `stop_active_app()`.
+  - Trap SIGINT in `app.py` `__main__` and dispatch `/api/apps/beat_bandit/stop`.

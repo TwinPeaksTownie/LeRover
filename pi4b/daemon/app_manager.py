@@ -155,6 +155,13 @@ class AppManager:
             except Exception as e:
                 logger.error(f"Error terminating app process: {e}")
 
+        if hasattr(self, "beat_bandit_app") and self.beat_bandit_app:
+            try:
+                logger.info("Stopping and centering Beat Bandit via attached app instance...")
+                self.beat_bandit_app.stop_and_center(self.backend)
+            except Exception as e:
+                logger.warning(f"Failed stopping beat_bandit_app on app stop: {e}")
+
         if self.backend:
             try:
                 self.backend.set_drive(0.0, 0.0)

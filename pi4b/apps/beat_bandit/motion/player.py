@@ -121,7 +121,9 @@ class ChoreographyPlayer:
         """Signals stop and waits for playback thread to return to neutral."""
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=1.5)
+            self._thread.join(timeout=3.5)
+            if self._thread.is_alive():
+                logger.warning("Choreography player thread still alive after 3.5s join timeout!")
         self._thread = None
         self.is_playing = False
         self.current_state = "IDLE"
@@ -620,15 +622,28 @@ class ChoreographyPlayer:
                 sleep_time = max(0.002, 0.020 - loop_time)
                 time.sleep(sleep_time)
 
+                # Periodic mid-choreography torque assertion (every 2.0s / 100 frames)
+                # Recovers servos immediately if bus noise or transient voltage sag causes torque release
+                if int(elapsed * 50.0) % 100 == 0:
+                    if hasattr(self.backend, "set_arm_torque"):
+                        try:
+                            self.backend.set_arm_torque(True)
+                        except Exception:
+                            pass
+                    if hasattr(self.backend, "set_aux_torque"):
+                        try:
+                            self.backend.set_aux_torque(7, True)
+                            self.backend.set_aux_torque(8, True)
+                        except Exception:
+                            pass
+
         except Exception as ex:
             logger.error(f"Error in choreography player: {ex}", exc_info=True)
             self.error = str(ex)
         finally:
             self.is_playing = False
             self.current_state = "IDLE"
-            if hasattr(self.backend, "_choreo_active"):
-                self.backend._choreo_active = False
-            # Return home neutral without stomping an in-flight Mode 3 gantry move
+            # Return home neutral before yielding bus guard
             if hasattr(self.backend, "dispatch_dance_frame"):
                 try:
                     choreo_poses = self.choreo["poses"]
@@ -642,16 +657,17 @@ class ChoreographyPlayer:
                     }
                     if hasattr(self.backend, "is_gantry_moving") and self.backend.is_gantry_moving():
                         self.backend.dispatch_dance_frame(home_rom, s7_rom=50.0, s8_goal=None)
-                        t_wait = time.time() + 4.5
+                        t_wait = time.time() + (1.5 if self._stop_event.is_set() else 4.5)
                         while self.backend.is_gantry_moving() and time.time() < t_wait:
-                            if getattr(self.backend, "_choreo_active", False):
-                                break
                             time.sleep(0.05)
-                        time.sleep(0.08)
-                    if not getattr(self.backend, "_choreo_active", False):
-                        self.backend.dispatch_dance_frame(home_rom, s7_rom=50.0, s8_goal=50.0, s8_is_rom=True, s8_speed=500)
+                        time.sleep(0.05)
+                    self.backend.dispatch_dance_frame(home_rom, s7_rom=50.0, s8_goal=50.0, s8_is_rom=True, s8_speed=500)
                 except Exception as ex:
                     logger.warning(f"Home neutral frame dispatch failed: {ex}")
 
-            if self.on_finish_callback:
+            if hasattr(self.backend, "_choreo_active"):
+                self.backend._choreo_active = False
+
+            # Only notify finish on natural track completion, NOT on explicit stop/teardown
+            if self.on_finish_callback and not self._stop_event.is_set():
                 self.on_finish_callback()

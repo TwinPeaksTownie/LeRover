@@ -12,6 +12,7 @@ def get_beat_bandit_app(request: Request) -> BeatBanditApp:
         request.app.state.beat_bandit_app = BeatBanditApp(running_on_pi=True)
     if hasattr(request.app.state, "app_manager"):
         request.app.state.beat_bandit_app.app_manager = request.app.state.app_manager
+        request.app.state.app_manager.beat_bandit_app = request.app.state.beat_bandit_app
     return request.app.state.beat_bandit_app
 
 
@@ -35,8 +36,7 @@ class AppStartRequest(BaseModel):
 
 @router.post("/start")
 async def start_app(req: AppStartRequest, request: Request):
-    extra_env = {"AUTOPLAY_TRACK_ID": req.track_id} if req.track_id else None
-    ok = request.app.state.app_manager.launch_app(req.name, extra_env=extra_env)
+    ok = request.app.state.app_manager.launch_app(req.name)
     if ok and req.track_id and req.name in ("beat_bandit", "beat_bandit_app"):
         bb_app = get_beat_bandit_app(request)
         backend = request.app.state.backend
