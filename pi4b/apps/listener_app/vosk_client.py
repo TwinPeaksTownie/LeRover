@@ -91,15 +91,17 @@ class VoskStreamingSession:
                         is_partial = False
                         text = str(data["text"]).strip()
                         with self._lock:
-                            self._authoritative_transcript = text
+                            if text:
+                                self._complete_parts.append(text)
+                                self._authoritative_transcript = text
                             self._final_result_event.set()
                         continue
                     elif msg_type == "final":
                         is_partial = False
                         text = str(data["text"]).strip()
-                    elif msg_type == "partial":
+                    elif msg_type in ("partial", "partial_result"):
                         is_partial = True
-                        text = str(data["text"]).strip()
+                        text = str(data["text"]).strip() if "text" in data else str(data["partial"]).strip()
                 elif "partial" in data:
                     partial_val = data["partial"]
                     if isinstance(partial_val, bool):

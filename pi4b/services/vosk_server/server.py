@@ -252,11 +252,11 @@ async def ws_handler(websocket):
                 if rec.AcceptWaveform(message):
                     res = json.loads(rec.Result())
                     text = res["text"]
-                    await websocket.send(json.dumps({"partial": False, "type": "final", "text": text}))
+                    await websocket.send(json.dumps({"partial": False, "type": "final_result", "text": text}))
                 else:
                     partial = json.loads(rec.PartialResult())
                     p_text = partial["partial"]
-                    await websocket.send(json.dumps({"partial": True, "type": "partial", "text": p_text}))
+                    await websocket.send(json.dumps({"partial": True, "type": "partial_result", "partial": p_text, "text": p_text}))
             elif isinstance(message, str):
                 if message == "RESET":
                     rec = vosk.KaldiRecognizer(_model, CONFIG["sample_rate"])
