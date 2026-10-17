@@ -403,13 +403,32 @@ def fetch_search_candidates(query: str, limit: int = 4) -> List[Dict[str, Any]]:
     req = urllib.request.Request(search_url, data=req_data, headers={"Content-Type": "application/json"})
 
     try:
-        with urllib.request.urlopen(req, timeout=15.0) as resp:
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"Mac search microservice returned HTTP {resp.status}")
             payload = json.loads(resp.read().decode("utf-8"))
     except Exception as e:
-        logger.error("Failed to query search microservice at %s: %s", search_url, e, exc_info=True)
-        raise RuntimeError(f"Mac search microservice query failed: {e}") from e
+        logger.warning("Mac search microservice at %s unavailable (%s). Falling back to local yt-dlp...", search_url, e)
+        cmd = [
+            "yt-dlp",
+            "--flat-playlist",
+            "--dump-json",
+            f"ytsearch{limit}:{clean_query}",
+            "--quiet",
+            "--no-warnings"
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=15.0)
+        if res.returncode != 0:
+            raise RuntimeError(f"Both Mac search and local yt-dlp failed for '{clean_query}': {res.stderr}")
+        candidates = []
+        for line in res.stdout.strip().splitlines():
+            if not line.strip():
+                continue
+            raw_item = json.loads(line)
+            candidates.append(normalize_candidate_payload(raw_item))
+            if len(candidates) >= limit:
+                break
+        return candidates
 
     if not isinstance(payload, dict) or "candidates" not in payload:
         raise ValueError(f"Malformed response payload from Mac search microservice: {payload}")

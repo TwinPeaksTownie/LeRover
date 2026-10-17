@@ -19,3 +19,12 @@
 - **Remediation Rule**:
   Always preserve full feature parity when refactoring across repositories. Never delete functional capability, candidate search logic, or downstream intent handlers to achieve premature test passes. All music intents must query local Beat Bandit manifests and fall back to candidate search.
 
+## 2026-10-17: Beat Bandit Manifest Resolution and Auto-Play Routing
+- **Component**: `pi4b/apps/beat_bandit/library/manifest.json`, `dispatcher.py`, `routers/apps.py`
+- **Root Cause**:
+  1. `manifest.json` previously omitted tracks (such as 'White Walls' `B0ET14JfjGI`, 'Corner Store' `jvoQkZOq0qU`, and 'OhNo!' `vGzeOZuqB9k`) whose WAV files existed on the Pi, and retained obsolete hardcoded paths to dead `/home/carson/so101/` directories.
+  2. Voice switching in `dispatcher.py` previously sent `POST /api/apps/start` without target `track_id`, leaving Beat Bandit in idle mode instead of playing the resolved song.
+- **Architectural Decision**:
+  All 13 tracks must be compiled with v3.4.0 kinematics and local repo paths (`/home/carson/refactored_rover/pi4b/apps/beat_bandit/library/<id>.wav`). Intent transitions must trigger `POST /api/apps/beat_bandit/start` with payload `{"track_id": track_id}`.
+
+
