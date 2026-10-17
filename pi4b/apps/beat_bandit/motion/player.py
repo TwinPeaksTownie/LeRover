@@ -188,12 +188,16 @@ class ChoreographyPlayer:
                 "elbow_flex": float(choreo_poses["stand"]["elbow_flex"]),
                 "wrist_flex": float(choreo_poses["stand"]["wrist_flex"]),
                 "wrist_roll": float(choreo_poses["stand"]["wrist_roll"]),
-                "gripper": 0.0,
+                "gripper": 1.0,
             }
 
             smooth_posture_rom = dict(base_home_rom)
             current_s7_rom = 50.0
             last_s8_block_id: Optional[str] = None
+
+            # Mark choreography active on backend so telemetry poller and any stale relax timers yield the bus
+            if hasattr(self.backend, "_choreo_active"):
+                self.backend._choreo_active = True
 
             # Pre-roll: Enable torque on arm and pedestal, and smoothly transition to canonical stand pose
             if hasattr(self.backend, "set_arm_torque"):
@@ -215,22 +219,16 @@ class ChoreographyPlayer:
                 except Exception as ex:
                     logger.debug(f"Ctrl 7/8 torque enable warning: {ex}")
 
-            # Smooth lead-in ramp: interpolate from physical current angles to canonical stand pose
-            lead_in_sec = 0.75
-            if "lead_in_interpolation_sec" in self.choreo["settings"]:
-                lead_in_sec = float(self.choreo["settings"]["lead_in_interpolation_sec"])
-            if hasattr(self.backend, "interpolate_arm_norm"):
-                try:
-                    self.backend.interpolate_arm_norm(base_home_rom, duration=lead_in_sec, steps=25)
-                except Exception as interp_ex:
-                    logger.debug(f"Lead-in interpolation warning: {interp_ex}")
-
             # Gantry (S8) & Pedestal (S7) center alignment check
             # The robot must start and end at center (50% ROM). If already moving (e.g. from a prior stop), wait for it first.
             if hasattr(self.backend, "is_gantry_moving"):
                 t_wait_end = time.time() + 4.5
                 while self.backend.is_gantry_moving() and time.time() < t_wait_end and not self._stop_event.is_set():
                     time.sleep(0.05)
+
+            lead_in_sec = 0.75
+            if "lead_in_interpolation_sec" in self.choreo["settings"]:
+                lead_in_sec = float(self.choreo["settings"]["lead_in_interpolation_sec"])
 
             gantry_speed = 500
             wait_for_gantry_sec = 0.0
@@ -253,11 +251,21 @@ class ChoreographyPlayer:
                 else:
                     wait_for_gantry_sec = (tick_delta / float(gantry_speed)) + 0.15
 
-            if hasattr(self.backend, "dispatch_dance_frame"):
+            # Smooth lead-in ramp: interpolate arm (1..6) + pedestal (7) to canonical stand pose
+            preroll_rom = dict(base_home_rom)
+            preroll_rom[7] = 50.0
+            if hasattr(self.backend, "interpolate_arm_norm"):
+                try:
+                    self.backend.interpolate_arm_norm(preroll_rom, duration=lead_in_sec, steps=25)
+                except Exception as interp_ex:
+                    logger.debug(f"Lead-in interpolation warning: {interp_ex}")
+
+            if s8_preroll_goal is not None and hasattr(self.backend, "dispatch_dance_frame"):
+                time.sleep(0.005)
                 try:
                     self.backend.dispatch_dance_frame(
-                        base_home_rom,
-                        s7_rom=50.0,
+                        {},
+                        s7_rom=None,
                         s8_goal=s8_preroll_goal,
                         s8_is_rom=True,
                         s8_speed=gantry_speed
@@ -265,14 +273,13 @@ class ChoreographyPlayer:
                 except Exception as ex:
                     logger.debug(f"Center frame dispatch warning: {ex}")
 
-            # If gantry was not already at center, wait for it to reach center before starting audio
-            if wait_for_gantry_sec > 0.0:
-                logger.info(f"Centering gantry before starting playback (waiting {wait_for_gantry_sec:.2f}s)...")
-                t_end = time.time() + min(wait_for_gantry_sec, 6.0)
+            # Wait for pre-roll arm interpolation and/or gantry centering before starting audio & 50Hz loop
+            preroll_wait = max(wait_for_gantry_sec, lead_in_sec if lead_in_sec > 0.0 else 0.0)
+            if preroll_wait > 0.0:
+                logger.info(f"Pre-roll settling before playback ({preroll_wait:.2f}s)...")
+                t_end = time.time() + min(preroll_wait, 6.0)
                 while time.time() < t_end and not self._stop_event.is_set():
                     time.sleep(0.05)
-            elif lead_in_sec > 0.0:
-                time.sleep(min(0.2, lead_in_sec))
 
             if self.on_start_audio_callback:
                 self.on_start_audio_callback()
@@ -362,7 +369,52 @@ class ChoreographyPlayer:
                     b_dur = max(0.1, b_et - b_st)
 
                     neutral_pose = str(self.choreo["settings"]["neutral_pose"])
-                    if pat == "stand_dip_stand":
+                    is_arch_block = (
+                        spine_block.get("pose_name") == "arch"
+                        or spine_block.get("mid_pose") == "arch"
+                    )
+                    next_spine_block = next(
+                        (b for b in spine_track if float(b["start_sec"]) >= b_et - 0.05 and b is not spine_block),
+                        None,
+                    )
+                    next_is_arch = bool(
+                        next_spine_block
+                        and (
+                            next_spine_block.get("pose_name") == "arch"
+                            or next_spine_block.get("mid_pose") == "arch"
+                        )
+                    )
+                    lead_in_window = min(0.45, b_dur * 0.45)
+                    in_pre_arch_snap = (
+                        not is_arch_block
+                        and (pat == "lead_in_to_arch" or next_is_arch)
+                        and elapsed >= (b_et - lead_in_window)
+                    )
+
+                    target_pitch = float(spine_block["neck_pitch_rom"])
+                    trans_sec = float(spine_block["transition_sec"])
+
+                    if in_pre_arch_snap:
+                        # Abruptly move to arch at the end of the previous block so it arrives in arch at the start of the arch block
+                        p_arch = choreo_poses["arch"]
+                        target_lift = float(p_arch["shoulder_lift"])
+                        target_elbow = float(p_arch["elbow_flex"])
+                        target_pitch = 50.0
+                        trans_sec = 0.12
+                        active_pose_name = "arch"
+                    elif is_arch_block:
+                        # Start at 100% arch at the beginning of the block and slowly return to stand across the entire block
+                        progress = max(0.0, min(1.0, (elapsed - b_st) / b_dur))
+                        arch_weight = 1.0 - progress
+                        p_stand = choreo_poses[neutral_pose]
+                        p_arch = choreo_poses["arch"]
+                        target_lift = float(p_stand["shoulder_lift"]) + (float(p_arch["shoulder_lift"]) - float(p_stand["shoulder_lift"])) * arch_weight
+                        target_elbow = float(p_stand["elbow_flex"]) + (float(p_arch["elbow_flex"]) - float(p_stand["elbow_flex"])) * arch_weight
+                        peak_pitch = float(spine_block["neck_pitch_rom"]) if float(spine_block["neck_pitch_rom"]) != 70.0 else 50.0
+                        target_pitch = 70.0 + (peak_pitch - 70.0) * arch_weight
+                        trans_sec = min(trans_sec, 0.18)
+                        active_pose_name = "arch" if arch_weight >= 0.3 else neutral_pose
+                    elif pat == "stand_dip_stand":
                         progress = max(0.0, min(1.0, (elapsed - b_st) / b_dur))
                         dip_weight = math.sin(progress * math.pi)
                         p_stand = choreo_poses[neutral_pose]
@@ -375,7 +427,9 @@ class ChoreographyPlayer:
                         else:
                             active_pose_name = mid_pose_name
                     else:
-                        if pat == "return_stand_mid":
+                        if pat == "lead_in_to_arch":
+                            active_pose_name = neutral_pose
+                        elif pat == "return_stand_mid":
                             if elapsed < (b_st + b_dur * 0.5):
                                 active_pose_name = spine_block["start_pose"]
                             else:
@@ -394,8 +448,6 @@ class ChoreographyPlayer:
                         target_lift = float(pose_dict["shoulder_lift"])
                         target_elbow = float(pose_dict["elbow_flex"])
 
-                    target_pitch = float(spine_block["neck_pitch_rom"])
-                    trans_sec = float(spine_block["transition_sec"])
                     alpha = min(1.0, max(0.04, 0.020 / max(0.1, trans_sec)))
 
                     target_lift_final = max(0.0, min(100.0, target_lift + body_bounce_rom))
@@ -430,10 +482,11 @@ class ChoreographyPlayer:
                 s1_block = next((b for b in s1_track if b["start_sec"] <= elapsed < b["end_sec"]), None)
                 if s1_block:
                     facing_mode = s1_block["facing_mode"]
-                    groove_int = float(s1_block["groove_intensity"]) if "groove_intensity" in s1_block else (1.0 if facing_mode == "audience_counter" else 0.5)
-                    sway_scaled = hip_sway_rom * (groove_int / 0.5 if groove_int > 0.0 else 0.0)
-                    if facing_mode == "audience_counter" or groove_int >= 0.75:
-                        counter_pan_rom = (50.0 - current_s7_rom) * min(1.0, max(0.5, groove_int))
+                    groove_int = float(s1_block["groove_intensity"]) if "groove_intensity" in s1_block else (0.50 if facing_mode == "audience_counter" else 0.35)
+                    groove_int = min(0.50, max(0.0, groove_int))
+                    sway_scaled = groove_int * max_hip_sway * sway_offset
+                    if facing_mode == "audience_counter":
+                        counter_pan_rom = 50.0 - current_s7_rom
                         target_pan = 50.0 + counter_pan_rom + sway_scaled
                     elif facing_mode == "base_aligned":
                         target_pan = 50.0 + sway_scaled
@@ -549,9 +602,9 @@ class ChoreographyPlayer:
                     else:
                         raise ValueError(f"Fail-Fast Error: Unknown jaw_mode '{jaw_mode}' in s6_jaw block")
 
-                    jaw_open_pct = max(0.0, min(max_jaw_rom, jaw_open_pct))
+                    jaw_open_pct = max(1.0, min(max_jaw_rom, jaw_open_pct))
                     smooth_posture_rom["gripper"] = jaw_open_pct
-                    self.current_vocal_power = jaw_open_pct
+                    self.current_vocal_power = 0.0 if jaw_open_pct <= 1.0 else jaw_open_pct
 
                 # Dispatch atomic frame to backend
                 if hasattr(self.backend, "dispatch_dance_frame"):
@@ -573,6 +626,8 @@ class ChoreographyPlayer:
         finally:
             self.is_playing = False
             self.current_state = "IDLE"
+            if hasattr(self.backend, "_choreo_active"):
+                self.backend._choreo_active = False
             # Return home neutral without stomping an in-flight Mode 3 gantry move
             if hasattr(self.backend, "dispatch_dance_frame"):
                 try:
@@ -583,15 +638,18 @@ class ChoreographyPlayer:
                         "elbow_flex": float(choreo_poses["stand"]["elbow_flex"]),
                         "wrist_flex": float(choreo_poses["stand"]["wrist_flex"]),
                         "wrist_roll": float(choreo_poses["stand"]["wrist_roll"]),
-                        "gripper": 0.0,
+                        "gripper": 1.0,
                     }
                     if hasattr(self.backend, "is_gantry_moving") and self.backend.is_gantry_moving():
                         self.backend.dispatch_dance_frame(home_rom, s7_rom=50.0, s8_goal=None)
                         t_wait = time.time() + 4.5
                         while self.backend.is_gantry_moving() and time.time() < t_wait:
+                            if getattr(self.backend, "_choreo_active", False):
+                                break
                             time.sleep(0.05)
                         time.sleep(0.08)
-                    self.backend.dispatch_dance_frame(home_rom, s7_rom=50.0, s8_goal=50.0, s8_is_rom=True, s8_speed=500)
+                    if not getattr(self.backend, "_choreo_active", False):
+                        self.backend.dispatch_dance_frame(home_rom, s7_rom=50.0, s8_goal=50.0, s8_is_rom=True, s8_speed=500)
                 except Exception as ex:
                     logger.warning(f"Home neutral frame dispatch failed: {ex}")
 

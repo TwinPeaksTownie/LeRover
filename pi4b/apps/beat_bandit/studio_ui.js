@@ -118,11 +118,34 @@ export function renderTimeline() {
         let html = '';
         let runningPedDeg = null;
         let prevGantryPos = null;
+        const singerColorMap = new Map();
+
+        function extractBlockVocalist(blk) {
+            if (!blk) return '';
+            if (blk.vocalist && String(blk.vocalist).trim()) {
+                return String(blk.vocalist).trim();
+            }
+            if (blk.section_header && String(blk.section_header).includes(':')) {
+                return String(blk.section_header).split(':').slice(1).join(':').trim();
+            }
+            return '';
+        }
+
+        if (channelKey === 'lyrics' || channelKey === 'lyrics_phrasing') {
+            (blockList || []).forEach((b) => {
+                const voc = extractBlockVocalist(b);
+                if (voc && !singerColorMap.has(voc)) {
+                    singerColorMap.set(voc, singerColorMap.size % 5);
+                }
+            });
+        }
 
         function formatConciseBlockLabel(channelKey, blk, st) {
             if (channelKey === 'lyrics' || channelKey === 'lyrics_phrasing') {
                 if (blk.type === 'breath') return '[breath]';
-                return blk.text || blk.name || '';
+                const voc = extractBlockVocalist(blk);
+                const txt = blk.text || blk.name || '';
+                return voc ? `[${voc}] ${txt}` : txt;
             }
 
             const rawName = blk.name || '';
@@ -184,11 +207,15 @@ export function renderTimeline() {
                 if (blk.groove_intensity !== undefined) {
                     const gPct = Math.round(Number(blk.groove_intensity) * 100);
                     if (gPct === 100) return `Counter (100%)`;
-                    if (gPct === 50) return `Verse (50%)`;
+                    if (gPct === 75) return `Hold (75%)`;
+                    if (gPct === 60) return `Glide (60%)`;
+                    if (gPct === 50) return `Hold (50%)`;
+                    if (gPct === 45) return `Glide (45%)`;
+                    if (gPct === 35) return `Glide (35%)`;
                     if (gPct === 0) return `Still (0%)`;
                     return `${gPct}%`;
                 }
-                return 'Verse (50%)';
+                return 'Glide (35%)';
             }
 
             if (channelKey === 's5_head_tilt') {
@@ -225,8 +252,11 @@ export function renderTimeline() {
 
             if (channelKey === 'lyrics' || channelKey === 'lyrics_phrasing') {
                 const isBreath = (blk.type === 'breath');
+                const voc = extractBlockVocalist(blk);
                 if (isBreath) {
                     effectiveClass = 'block-lyric-breath';
+                } else if (voc && singerColorMap.has(voc)) {
+                    effectiveClass = `block-singer-${singerColorMap.get(voc)}`;
                 } else if (blk.style === 'belting') {
                     effectiveClass = 'block-vocal-belting';
                 } else if (blk.style === 'conversational') {
@@ -272,7 +302,7 @@ export function renderTimeline() {
             } else if (channelKey === 's1_torso') {
                 if (blk.groove_intensity !== undefined) {
                     const groove = Number(blk.groove_intensity);
-                    effectiveClass = groove <= 0.05 ? 'block-s1-still' : (groove >= 0.75 ? 'block-s1-dance' : 'block-s1-verse');
+                    effectiveClass = groove <= 0.05 ? 'block-s1-still' : (groove >= 0.50 ? 'block-s1-dance' : 'block-s1-verse');
                 } else if (blk.facing_mode === 'audience_counter') {
                     effectiveClass = 'block-s1-dance';
                 } else {
@@ -563,7 +593,7 @@ export function openMoveInspector(channel, block) {
                 </label>
                 ` : `
                 <label style="display: flex; align-items: center; gap: 4px; font-size: 9px; color: #38bdf8; font-weight: 700; cursor: pointer;">
-                    <input type="checkbox" id="inspUserOverride" ${block.user_override ? 'checked' : ''} style="cursor: pointer;">
+                    <input type="checkbox" id="inspUserOverride" ${(block.user_override || block.is_user_edited) ? 'checked' : ''} style="cursor: pointer;">
                     OVERRIDE
                 </label>
                 <div style="display: flex; align-items: center; gap: 3px; background: #1a1500; border: 1px solid #78350f; padding: 1px 4px; border-radius: 4px;">
@@ -665,19 +695,19 @@ export function openMoveInspector(channel, block) {
             </div>
         `;
     } else if (channel === 's1_torso') {
-        const groovePct = Math.round(Number(block.groove_intensity !== undefined ? block.groove_intensity : 0.5) * 100);
+        const groovePct = Math.round(Number(block.groove_intensity !== undefined ? block.groove_intensity : 0.35) * 100);
         controlsHtml += `
             <div style="display: flex; gap: 12px; align-items: center; flex: 1;">
                 <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
                     <div style="display: flex; justify-content: space-between; font-size: 10px; color: #ccc;">
                         <span>GROOVE MODIFIER INTENSITY:</span><strong id="inspGrooveVal" style="color: #fbbf24;">${groovePct}%</strong>
                     </div>
-                    <input type="range" id="inspGrooveSlider" min="0" max="100" step="5" value="${groovePct}">
+                    <input type="range" id="inspGrooveSlider" min="0" max="50" step="5" value="${groovePct}">
                 </div>
                 <div style="display: flex; gap: 3px;">
                     <button class="btn-action insp-groove-preset" data-val="0" style="padding: 2px 6px; font-size: 9px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">0% Still</button>
-                    <button class="btn-action insp-groove-preset" data-val="50" style="padding: 2px 6px; font-size: 9px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">50% Verse</button>
-                    <button class="btn-action insp-groove-preset" data-val="100" style="padding: 2px 6px; font-size: 9px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">100% Dance</button>
+                    <button class="btn-action insp-groove-preset" data-val="35" style="padding: 2px 6px; font-size: 9px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">35% Glide</button>
+                    <button class="btn-action insp-groove-preset" data-val="50" style="padding: 2px 6px; font-size: 9px; height: 22px; min-height: 0; background: #1f1f2e; border: 1px solid #444; border-radius: 3px;">50% Hold</button>
                 </div>
             </div>
         `;
@@ -709,6 +739,12 @@ export function openMoveInspector(channel, block) {
         const lyricText = block.text || '';
         const isBreath = (block.type === 'breath');
         const origText = block.original_asr_text || lyricText;
+        const vocName = (block.vocalist && String(block.vocalist).trim())
+            ? String(block.vocalist).trim()
+            : ((block.section_header && String(block.section_header).includes(':')) ? String(block.section_header).split(':').slice(1).join(':').trim() : '');
+        const vocBadgeHtml = vocName
+            ? `<span style="font-size: 9px; font-weight: 800; color: #38bdf8; background: #0c4a6e; border: 1px solid #38bdf8; padding: 1px 6px; border-radius: 3px;">🎤 ${vocName}</span>`
+            : '';
         controlsHtml += `
             <div style="display: flex; gap: 8px; align-items: center; flex: 1;">
                 <div style="display: flex; flex-direction: column; gap: 2px;">
@@ -719,8 +755,11 @@ export function openMoveInspector(channel, block) {
                     </select>
                 </div>
                 <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 9px; color: #aaa; font-weight: 700;">LYRIC TEXT:</span>
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <span style="font-size: 9px; color: #aaa; font-weight: 700;">LYRIC TEXT:</span>
+                            ${vocBadgeHtml}
+                        </div>
                         <span class="insp-original-ref-badge" title="Original ASR: ${origText.replace(/"/g, '&quot;')}">ORIG: "${origText.replace(/"/g, '&quot;')}"</span>
                     </div>
                     <input type="text" id="inspLyricTextInput" value="${lyricText.replace(/"/g, '&quot;')}" placeholder="Enter lyric text..." style="background: #1a1a26; border: 1px solid #60a5fa; color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; width: 100%; box-sizing: border-box;">
@@ -859,26 +898,41 @@ export function renderSettingsView() {
         const torsoCounterP = Math.round(Number(p.torso_s1.audience_counter_probability) * 100);
         const pedLeftRom = Number(p.pedestal_s7.target_rom.shift_left);
         const pedRightRom = Number(p.pedestal_s7.target_rom.shift_right);
+        const grooveProbP = (p.torso_s1 && p.torso_s1.groove_probability !== undefined) ? Math.round(Number(p.torso_s1.groove_probability) * 100) : 40;
+        const grooveHoldP = (p.torso_s1 && p.torso_s1.hold_groove_intensity !== undefined) ? Math.round(Number(p.torso_s1.hold_groove_intensity) * 100) : 50;
+        const grooveGlideP = (p.torso_s1 && p.torso_s1.glide_groove_intensity !== undefined) ? Math.round(Number(p.torso_s1.glide_groove_intensity) * 100) : 35;
 
         const elPedShift = document.getElementById('bbSliderPedShiftProb');
         const elTorso = document.getElementById('bbSliderTorsoCounterProb');
         const elPedLeft = document.getElementById('bbSliderPedLeftRom');
         const elPedRight = document.getElementById('bbSliderPedRightRom');
+        const elGrooveProb = document.getElementById('bbSliderGrooveProb');
+        const elGrooveHold = document.getElementById('bbSliderGrooveHold');
+        const elGrooveGlide = document.getElementById('bbSliderGrooveGlide');
 
         if (elPedShift) elPedShift.value = pedShiftP;
         if (elTorso) elTorso.value = torsoCounterP;
         if (elPedLeft) elPedLeft.value = pedLeftRom;
         if (elPedRight) elPedRight.value = pedRightRom;
+        if (elGrooveProb) elGrooveProb.value = grooveProbP;
+        if (elGrooveHold) elGrooveHold.value = grooveHoldP;
+        if (elGrooveGlide) elGrooveGlide.value = grooveGlideP;
 
         const vPedShift = document.getElementById('bbValPedShiftProb');
         const vTorso = document.getElementById('bbValTorsoCounterProb');
         const vPedLeft = document.getElementById('bbValPedLeftRom');
         const vPedRight = document.getElementById('bbValPedRightRom');
+        const vGrooveProb = document.getElementById('bbValGrooveProb');
+        const vGrooveHold = document.getElementById('bbValGrooveHold');
+        const vGrooveGlide = document.getElementById('bbValGrooveGlide');
 
         if (vPedShift) vPedShift.innerText = `${pedShiftP}%`;
         if (vTorso) vTorso.innerText = `${torsoCounterP}%`;
         if (vPedLeft) vPedLeft.innerText = `${Number(pedLeftRom).toFixed(1)}%`;
         if (vPedRight) vPedRight.innerText = `${Number(pedRightRom).toFixed(1)}%`;
+        if (vGrooveProb) vGrooveProb.innerText = `${grooveProbP}%`;
+        if (vGrooveHold) vGrooveHold.innerText = `${grooveHoldP}%`;
+        if (vGrooveGlide) vGrooveGlide.innerText = `${grooveGlideP}%`;
 
         const ganP = (p.gantry_s8 && p.gantry_s8.non_drop_move_probability !== undefined) ? Math.round(p.gantry_s8.non_drop_move_probability * 100) : 65;
         const ganDropSpd = (p.gantry_s8 && p.gantry_s8.speeds && p.gantry_s8.speeds.drop_glide !== undefined) ? p.gantry_s8.speeds.drop_glide : 700;

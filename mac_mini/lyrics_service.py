@@ -159,6 +159,9 @@ def fetch_lrclib_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
     clean_a = _strip_feat(artist)
     if not clean_t or clean_t == "custom_track":
         return None
+    base_clean_t = re.sub(r"[\(\[].*?[\)\]]", "", clean_t).strip()
+    t_norm = re.sub(r"[^a-z0-9]+", "", (base_clean_t or clean_t).lower())
+    a_tokens = set(re.findall(r"[a-z0-9]+", clean_a.lower())) - {"the", "and", "feat", "ft"}
     headers = {"User-Agent": "SO101-BeatBandit/2.0 (https://github.com/carson/refactored_rover)"}
     for endpoint, params in [
         ("get", {"track_name": clean_t, "artist_name": clean_a}),
@@ -174,6 +177,20 @@ def fetch_lrclib_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
             for item in items:
                 if not isinstance(item, dict):
                     continue
+                cand_t = str(item.get("trackName") or "")
+                cand_a = str(item.get("artistName") or "")
+                low_t = cand_t.lower()
+                if any(bad in low_t for bad in ("parody", "translation", "romanized", "instrumental")):
+                    if not any(bad in clean_t.lower() for bad in ("parody", "translation", "romanized", "instrumental")):
+                        continue
+                cand_base_t = re.sub(r"[\(\[].*?[\)\]]", "", cand_t).strip()
+                cand_t_norm = re.sub(r"[^a-z0-9]+", "", (cand_base_t or cand_t).lower())
+                if t_norm and cand_t_norm and (t_norm not in cand_t_norm and cand_t_norm not in t_norm):
+                    continue
+                if a_tokens:
+                    cand_a_tokens = set(re.findall(r"[a-z0-9]+", cand_a.lower()))
+                    if not (a_tokens & cand_a_tokens):
+                        continue
                 synced_raw = item.get("syncedLyrics") or ""
                 plain_raw = item.get("plainLyrics") or ""
                 if synced_raw or plain_raw:
@@ -187,14 +204,69 @@ def fetch_lrclib_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
                                 synced_lines.append({"start_sec": round(sec, 2), "text": txt})
                     return {
                         "source": "lrclib",
-                        "track_name": item.get("trackName") or clean_t,
-                        "artist_name": item.get("artistName") or clean_a,
+                        "track_name": cand_t or clean_t,
+                        "artist_name": cand_a or clean_a,
                         "synced_lines": synced_lines,
                         "plain_lines": [l.strip() for l in plain_raw.splitlines() if l.strip()],
                     }
         except Exception as e:
             logger.debug(f"LRCLIB /{endpoint} lookup skipped ({e})")
     return None
+
+
+_HOMOGLYPH_MAP = str.maketrans({
+    "\u0435": "e", "\u0415": "E",
+    "\u0430": "a", "\u0410": "A",
+    "\u043e": "o", "\u041e": "O",
+    "\u0440": "p", "\u0420": "P",
+    "\u0441": "c", "\u0421": "C",
+    "\u0445": "x", "\u0425": "X",
+    "\u0456": "i", "\u0406": "I",
+    "\u0443": "y", "\u0423": "Y",
+    "\u2018": "'", "\u2019": "'", "\u201b": "'", "\u0060": "'", "\u00b4": "'",
+    "\u201c": '"', "\u201d": '"',
+})
+
+_PAREN_SECTION_RE = re.compile(
+    r"^\(\s*((?:verse|chorus|pre[-\s]?chorus|post[-\s]?chorus|bridge|intro|outro|hook|refrain|interlude|breakdown|solo|guitar\s+solo|instrumental)(?:\s*\d+)?(?:\s*[:\-].*)?)\s*\)$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_lyric_text(text: str) -> str:
+    """Normalizes Genius Cyrillic anti-scrape homoglyphs and curly punctuation to standard ASCII."""
+    return str(text or "").translate(_HOMOGLYPH_MAP).strip()
+
+
+def _parse_section_header_line(line: str) -> Optional[Tuple[str, str, str]]:
+    """Parses [Section: Artist] or standalone (Verse 1) / (Chorus) section headers into (header, section_type, vocalist)."""
+    s = _normalize_lyric_text(line)
+    raw_hdr = None
+    if s.startswith("[") and s.endswith("]"):
+        raw_hdr = s.strip("[]").strip()
+    else:
+        m = _PAREN_SECTION_RE.match(s)
+        if m:
+            raw_hdr = m.group(1).strip()
+
+    if not raw_hdr:
+        return None
+
+    vocalist = raw_hdr.split(":", 1)[1].strip() if ":" in raw_hdr else ""
+    hl = raw_hdr.lower()
+    if "pre-chorus" in hl or "pre chorus" in hl or "bridge" in hl or "interlude" in hl or "breakdown" in hl:
+        sec_type = "bridge"
+    elif "chorus" in hl or "hook" in hl or "refrain" in hl:
+        sec_type = "chorus"
+    elif "verse" in hl:
+        sec_type = "verse"
+    elif "intro" in hl:
+        sec_type = "intro"
+    elif "outro" in hl:
+        sec_type = "outro"
+    else:
+        sec_type = "verse"
+    return raw_hdr, sec_type, vocalist
 
 
 def fetch_genius_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
@@ -205,7 +277,7 @@ def fetch_genius_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
         return None
 
     queries = []
-    if clean_a:
+    if clean_a and clean_a.lower() not in ("unknown", "unknown artist"):
         queries.append(f"{clean_a} {clean_t}")
     queries.append(clean_t)
 
@@ -219,7 +291,10 @@ def fetch_genius_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
     song_url = None
     matched_title = clean_t
     matched_artist = clean_a
-    t_tokens = set(re.findall(r"[a-z0-9]+", clean_t.lower()))
+    base_clean_t = re.sub(r"[\(\[].*?[\)\]]", "", clean_t).strip()
+    t_tokens = set(re.findall(r"[a-z0-9]+", (base_clean_t or clean_t).lower()))
+    t_norm = re.sub(r"[^a-z0-9]+", "", (base_clean_t or clean_t).lower())
+    a_tokens = set(re.findall(r"[a-z0-9]+", clean_a.lower())) - {"the", "and", "feat", "ft"}
 
     for q_str in queries:
         try:
@@ -230,6 +305,7 @@ def fetch_genius_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
                 payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
 
             sections = payload.get("response", {}).get("sections", [])
+            fallback_candidate = None
             for sec in sections:
                 if sec.get("type") not in ("top_hit", "song"):
                     continue
@@ -240,15 +316,29 @@ def fetch_genius_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
                     cand_artist = str(res.get("primary_artist", {}).get("name") or "")
                     if not cand_url or not cand_url.endswith("-lyrics"):
                         continue
-                    cand_tokens = set(re.findall(r"[a-z0-9]+", cand_title.lower()))
-                    if t_tokens and not (t_tokens & cand_tokens):
+                    low_title = cand_title.lower()
+                    low_url = cand_url.lower()
+                    if any(bad in low_title or bad in low_url for bad in ("parody", "translation", "traducciones", "romanized", "instrumental")):
+                        if not any(bad in clean_t.lower() for bad in ("parody", "translation", "romanized", "instrumental")):
+                            continue
+                    cand_base_title = re.sub(r"[\(\[].*?[\)\]]", "", cand_title).strip()
+                    cand_tokens = set(re.findall(r"[a-z0-9]+", (cand_base_title or cand_title).lower()))
+                    cand_t_norm = re.sub(r"[^a-z0-9]+", "", (cand_base_title or cand_title).lower())
+                    title_matches = bool(t_tokens & cand_tokens) or bool(t_norm and cand_t_norm and (t_norm in cand_t_norm or cand_t_norm in t_norm))
+                    if t_tokens and not title_matches:
                         continue
-                    song_url = cand_url
-                    matched_title = cand_title or clean_t
-                    matched_artist = cand_artist or clean_a
-                    break
+                    cand_a_tokens = set(re.findall(r"[a-z0-9]+", cand_artist.lower()))
+                    if a_tokens and (a_tokens & cand_a_tokens):
+                        song_url = cand_url
+                        matched_title = cand_title or clean_t
+                        matched_artist = cand_artist or clean_a
+                        break
+                    elif fallback_candidate is None:
+                        fallback_candidate = (cand_url, cand_title or clean_t, cand_artist or clean_a)
                 if song_url:
                     break
+            if not song_url and fallback_candidate is not None and not a_tokens:
+                song_url, matched_title, matched_artist = fallback_candidate
             if song_url:
                 break
         except Exception as e:
@@ -264,34 +354,24 @@ def fetch_genius_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
 
         parser = GeniusLyricsHTMLParser()
         parser.feed(html_doc)
-        raw_lines = [l.strip() for l in "".join(parser.parts).splitlines() if l.strip()]
+        raw_lines = [_normalize_lyric_text(l) for l in "".join(parser.parts).splitlines() if _normalize_lyric_text(l)]
         if not raw_lines:
             return None
 
         structured_lines = []
         cur_sec = "verse"
         cur_header = "Verse"
+        cur_vocalist = ""
         for line in raw_lines:
-            if line.startswith("[") and line.endswith("]"):
-                cur_header = line.strip("[]").strip()
-                hl = cur_header.lower()
-                if "chorus" in hl or "hook" in hl or "refrain" in hl:
-                    cur_sec = "chorus"
-                elif "verse" in hl:
-                    cur_sec = "verse"
-                elif "bridge" in hl or "pre-chorus" in hl or "interlude" in hl or "breakdown" in hl:
-                    cur_sec = "bridge"
-                elif "intro" in hl:
-                    cur_sec = "intro"
-                elif "outro" in hl:
-                    cur_sec = "outro"
-                else:
-                    cur_sec = "verse"
+            parsed_hdr = _parse_section_header_line(line)
+            if parsed_hdr is not None:
+                cur_header, cur_sec, cur_vocalist = parsed_hdr
             else:
                 structured_lines.append({
                     "text": line,
                     "section_type": cur_sec,
                     "header": cur_header,
+                    "vocalist": cur_vocalist,
                 })
 
         if not structured_lines:
@@ -359,6 +439,145 @@ def fetch_hybrid_lyrics(
     return result
 
 
+def extract_vocal_voiceprint(y_16k: np.ndarray, start_sec: float, end_sec: float, sr: int = 16000) -> np.ndarray:
+    """Extracts a 42-dimensional acoustic voiceprint vector (20 MFCC means, 20 MFCC stds,
+    spectral centroid, and spectral rolloff) from an isolated vocal audio span.
+    """
+    mid_sec = 0.5 * (start_sec + end_sec)
+    span_dur = end_sec - start_sec
+    if span_dur < 0.45:
+        st_s = max(0.0, mid_sec - 0.225)
+        en_s = min(len(y_16k) / float(sr), mid_sec + 0.225)
+    else:
+        st_s = max(0.0, start_sec)
+        en_s = min(len(y_16k) / float(sr), end_sec)
+
+    st_idx = int(st_s * sr)
+    en_idx = int(en_s * sr)
+    seg = y_16k[st_idx:en_idx]
+    if len(seg) < 512:
+        return np.zeros(42, dtype=np.float32)
+
+    mfcc = librosa.feature.mfcc(y=seg, sr=sr, n_mfcc=20, n_fft=512, hop_length=160)
+    rms = librosa.feature.rms(y=seg, frame_length=512, hop_length=160)[0]
+    active_mask = rms > (np.percentile(rms, 25) if len(rms) > 4 else 0.0)
+    if np.any(active_mask):
+        mfcc_active = mfcc[:, active_mask]
+    else:
+        mfcc_active = mfcc
+
+    mfcc_mean = np.mean(mfcc_active, axis=1)
+    mfcc_std = np.std(mfcc_active, axis=1)
+    cent = float(np.mean(librosa.feature.spectral_centroid(y=seg, sr=sr, n_fft=512, hop_length=160)))
+    rolloff = float(np.mean(librosa.feature.spectral_rolloff(y=seg, sr=sr, n_fft=512, hop_length=160)))
+    vec = np.concatenate([mfcc_mean, mfcc_std, [cent / 4000.0, rolloff / 8000.0]]).astype(np.float32)
+    return np.nan_to_num(vec, nan=0.0, posinf=0.0, neginf=0.0)
+
+
+def diarize_aligned_blocks(aligned_lines: List[Dict[str, Any]], y_16k: np.ndarray) -> List[Dict[str, Any]]:
+    """Uses acoustic voiceprint centroids (and fallback unsupervised clustering) on isolated vocals
+    to assign vocalists to parenthetical ad-libs and classify 'call_response' vs 'self_echo'.
+    """
+    if not aligned_lines:
+        return aligned_lines
+
+    raw_vecs = np.array([
+        extract_vocal_voiceprint(y_16k, float(b["start_sec"]), float(b["end_sec"]))
+        for b in aligned_lines
+    ], dtype=np.float32)
+
+    mean_v = np.mean(raw_vecs, axis=0, keepdims=True)
+    std_v = np.std(raw_vecs, axis=0, keepdims=True) + 1e-6
+    norm_vecs = (raw_vecs - mean_v) / std_v
+    norms = np.linalg.norm(norm_vecs, axis=1, keepdims=True) + 1e-6
+    unit_vecs = norm_vecs / norms
+
+    # Build anchor voiceprint centroids for each named single-artist section
+    artist_vecs: Dict[str, List[np.ndarray]] = {}
+    artist_sec_types: Dict[str, set] = {}
+    for idx, b in enumerate(aligned_lines):
+        if b.get("is_adlib"):
+            continue
+        voc = str(b.get("vocalist") or "").strip()
+        if not voc or any(sep in voc.lower() for sep in ["&", " and ", ",", "feat"]):
+            continue
+        artist_vecs.setdefault(voc, []).append(unit_vecs[idx])
+        artist_sec_types.setdefault(voc, set()).add(b.get("section_type", "verse"))
+
+    artist_centroids: Dict[str, np.ndarray] = {}
+    for voc, vlist in artist_vecs.items():
+        c = np.mean(np.stack(vlist, axis=0), axis=0)
+        artist_centroids[voc] = c / (np.linalg.norm(c) + 1e-6)
+
+    for idx, b in enumerate(aligned_lines):
+        b.setdefault("interaction", "lead")
+        if not b.get("is_adlib"):
+            continue
+
+        lead_voc = str(b.get("vocalist") or "").strip()
+        sec_hdr = str(b.get("section_header") or "")
+        sec_type_cur = str(b.get("section_type") or "verse")
+        prev_lead_idx = idx - 1 if idx > 0 else idx
+        for scan_i in range(idx - 1, -1, -1):
+            if not aligned_lines[scan_i].get("is_adlib"):
+                prev_lead_idx = scan_i
+                lead_voc = str(aligned_lines[scan_i].get("vocalist") or lead_voc).strip()
+                break
+
+        # If lead_voc is a multi-artist credit like "Macklemore & ScHoolboy Q", resolve primary lead
+        header_co_artists = [a for a in artist_centroids.keys() if a.lower() in sec_hdr.lower()]
+        if any(sep in lead_voc.lower() for sep in ["&", " and ", ",", "feat"]) and header_co_artists:
+            lead_voc = header_co_artists[0]
+            if aligned_lines[prev_lead_idx].get("vocalist") != lead_voc:
+                aligned_lines[prev_lead_idx]["vocalist"] = lead_voc
+
+        u_cur = unit_vecs[idx]
+        u_prev = unit_vecs[prev_lead_idx]
+        sim_to_prev = float(np.dot(u_cur, u_prev))
+
+        other_artists = [a for a in artist_centroids.keys() if a != lead_voc]
+        if len(header_co_artists) >= 2:
+            co_others = [a for a in header_co_artists if a != lead_voc]
+            if co_others:
+                other_artists = co_others
+
+        if other_artists:
+            # Prefer verse/rap feature artists over chorus-only hooks when scoring spoken ad-libs in verses/intros
+            has_verse_cand = any("verse" in artist_sec_types.get(c, set()) for c in other_artists)
+            best_other = None
+            best_score = -2.0
+            for cand in other_artists:
+                sim = float(np.dot(u_cur, artist_centroids[cand]))
+                cand_secs = artist_sec_types.get(cand, set())
+                if sec_type_cur in ("verse", "intro") and has_verse_cand:
+                    verse_bonus = 0.45 if "verse" in cand_secs else -0.25
+                else:
+                    verse_bonus = 0.15 if "verse" in cand_secs else 0.0
+                score = sim + verse_bonus
+                if score > best_score:
+                    best_score = score
+                    best_other = cand
+
+            lead_sim = float(np.dot(u_cur, artist_centroids[lead_voc])) if lead_voc in artist_centroids else sim_to_prev
+            if best_other and (best_score >= lead_sim - 0.18 or sim_to_prev < 0.65):
+                b["vocalist"] = best_other
+                b["interaction"] = "call_response"
+                aligned_lines[prev_lead_idx]["interaction"] = "call_response"
+            else:
+                b["vocalist"] = lead_voc
+                b["interaction"] = "self_echo"
+        else:
+            # Single-artist or unlabeled song: check acoustic divergence from lead line
+            if sim_to_prev < 0.25:
+                b["vocalist"] = f"{lead_voc} (Ad-Lib)" if lead_voc else "Vocalist 2"
+                b["interaction"] = "call_response"
+                aligned_lines[prev_lead_idx]["interaction"] = "call_response"
+            else:
+                b["interaction"] = "self_echo"
+
+    return aligned_lines
+
+
 def align_ground_truth_lyrics(
     vocals_wav_path: Path,
     mouth_envelope: list,
@@ -366,8 +585,8 @@ def align_ground_truth_lyrics(
     fps: int = 50,
 ) -> list:
     """Aligns canonical ground-truth lyric lines (from Genius/LRCLIB) to isolated vocals using
-    active-vocal bounded MMS_FA CTC forced alignment and coalesces short half-bar lines into
-    coherent 1-2 bar musical phrase blocks.
+    active-vocal bounded MMS_FA CTC forced alignment, splits parenthetical call-and-response
+    ad-libs into discrete sub-blocks, and runs acoustic voiceprint diarization.
     """
     logger.info(f"Running MMS_FA ground-truth forced alignment ({len(structured_lines)} canonical lines)...")
     y_16k, _ = librosa.load(str(vocals_wav_path), sr=16000, mono=True)
@@ -377,20 +596,58 @@ def align_ground_truth_lyrics(
     y_16k = y_16k / (np.max(np.abs(y_16k)) + 1e-6)
     total_dur = len(y_16k) / 16000.0
 
-    # Expand very long multi-clause spoken lines (> 16 words with commas, e.g., spoken prayers/outros)
+    # Expand multi-clause spoken lines and split inline parenthetical call-and-response ad-libs
     expanded_lines: List[Dict[str, Any]] = []
+    cur_sec_override: Optional[str] = None
+    cur_hdr_override: Optional[str] = None
+    cur_voc_override: Optional[str] = None
     for item in structured_lines:
-        txt = str(item.get("text") or "").strip()
-        if len(txt.split()) > 16 and "," in txt:
+        txt = _normalize_lyric_text(item.get("text") or "")
+        if not txt:
+            continue
+        parsed_hdr = _parse_section_header_line(txt)
+        if parsed_hdr is not None:
+            cur_hdr_override, cur_sec_override, cur_voc_override = parsed_hdr
+            continue
+
+        hdr = cur_hdr_override or _normalize_lyric_text(item.get("header") or "Verse")
+        sec = cur_sec_override or item.get("section_type", "verse")
+        voc = cur_voc_override if cur_voc_override is not None else _normalize_lyric_text(
+            item.get("vocalist") or (hdr.split(":", 1)[1].strip() if ":" in hdr else "")
+        )
+
+        parts = [p.strip() for p in re.split(r"(\([^)]+\))", txt) if p.strip()]
+        if len(parts) > 1:
+            for p in parts:
+                is_adlib = p.startswith("(") and p.endswith(")")
+                expanded_lines.append({
+                    "text": p,
+                    "section_type": sec,
+                    "header": hdr,
+                    "vocalist": voc,
+                    "is_adlib": is_adlib,
+                    "in_dialogue_line": True,
+                })
+        elif len(txt.split()) > 16 and "," in txt:
             clauses = [c.strip() for c in txt.split(",") if c.strip()]
             for c in clauses:
                 expanded_lines.append({
                     "text": c,
-                    "section_type": item.get("section_type", "verse"),
-                    "header": item.get("header", "Verse"),
+                    "section_type": sec,
+                    "header": hdr,
+                    "vocalist": voc,
+                    "is_adlib": False,
+                    "in_dialogue_line": False,
                 })
         else:
-            expanded_lines.append(dict(item))
+            item_copy = dict(item)
+            item_copy["text"] = txt
+            item_copy["section_type"] = sec
+            item_copy["header"] = hdr
+            item_copy["vocalist"] = voc
+            item_copy["is_adlib"] = False
+            item_copy["in_dialogue_line"] = False
+            expanded_lines.append(item_copy)
 
     # Bound CTC emission window to active vocal range so trailing tokens don't drift into instrumental fadeout
     active_env_indices = [i for i, v in enumerate(mouth_envelope) if v >= 3.5]
@@ -404,10 +661,15 @@ def align_ground_truth_lyrics(
         return []
     active_dur = len(y_active) / 16000.0
 
-    bundle = torchaudio.pipelines.MMS_FA
-    fa_model = bundle.get_model().to("cpu")
-    tokenizer = bundle.get_tokenizer()
-    aligner = bundle.get_aligner()
+    global _MMS_FA_CACHE
+    if "_MMS_FA_CACHE" not in globals() or _MMS_FA_CACHE is None:
+        bundle = torchaudio.pipelines.MMS_FA
+        _MMS_FA_CACHE = (
+            bundle.get_model().to("cpu"),
+            bundle.get_tokenizer(),
+            bundle.get_aligner(),
+        )
+    fa_model, tokenizer, aligner = _MMS_FA_CACHE
 
     chunk_len = 30 * 16000
     emission_chunks = []
@@ -431,16 +693,15 @@ def align_ground_truth_lyrics(
         "0": "zero", "1": "one", "2": "two", "3": "three", "4": "four",
         "5": "five", "6": "six", "7": "seven", "8": "eight", "9": "nine",
         "10": "ten", "2:11": "two eleven", "24/7": "twenty four seven",
+        "24s": "twenty fours", "30k": "thirty k", "120": "one twenty",
     }
     all_clean_words: List[str] = []
     word_meta: List[Tuple[int, str]] = []
 
     for l_idx, item in enumerate(expanded_lines):
-        main_text = re.sub(r"\([^)]*\)", "", item["text"]).strip()
-        if not main_text:
-            main_text = item["text"]
-        for rw in main_text.split():
-            w_sub = num_map.get(rw.strip(".,!?;:\"'"), rw)
+        for rw in item["text"].split():
+            clean_key = re.sub(r"[^a-z0-9:/]", "", rw.lower())
+            w_sub = num_map.get(clean_key, rw)
             for sub_w in w_sub.split():
                 cw = re.sub(r"[^a-z']", "", sub_w.lower()).strip("'")
                 if cw:
@@ -483,13 +744,19 @@ def align_ground_truth_lyrics(
             "text": item["text"],
             "section_type": item.get("section_type", "verse"),
             "header": item.get("header", "Verse"),
+            "vocalist": item.get("vocalist", ""),
+            "is_adlib": bool(item.get("is_adlib", False)),
+            "in_dialogue_line": bool(item.get("in_dialogue_line", False)),
             "start_sec": round(st, 2),
             "end_sec": round(en, 2),
             "duration": round(en - st, 2),
             "words": wlist,
         })
 
-    # Coalesce short consecutive half-bar lines (< 2.3s) in the same section when gap < 0.85s and merged dur <= 5.5s
+    # Run acoustic voiceprint diarization to assign ad-lib vocalists and tag call_response exchanges
+    aligned_lines = diarize_aligned_blocks(aligned_lines, y_16k)
+
+    # Coalesce short consecutive non-dialogue half-bar lines (< 2.3s) in the same section & vocalist when gap < 0.85s and merged dur <= 5.5s
     coalesced: List[Dict[str, Any]] = []
     for line in aligned_lines:
         if not coalesced:
@@ -499,7 +766,15 @@ def align_ground_truth_lyrics(
         gap = line["start_sec"] - prev["end_sec"]
         combined_dur = line["end_sec"] - prev["start_sec"]
         if (
-            prev["section_type"] == line["section_type"]
+            not prev.get("is_adlib")
+            and not line.get("is_adlib")
+            and not prev.get("in_dialogue_line")
+            and not line.get("in_dialogue_line")
+            and prev.get("interaction") == "lead"
+            and line.get("interaction") == "lead"
+            and prev["section_type"] == line["section_type"]
+            and prev.get("header") == line.get("header")
+            and prev.get("vocalist") == line.get("vocalist")
             and gap < 0.85
             and (prev["duration"] < 2.3 or line["duration"] < 1.8)
             and combined_dur <= 5.5
@@ -521,6 +796,9 @@ def align_ground_truth_lyrics(
             "type": "lyric",
             "section_type": b["section_type"],
             "section_header": b["header"],
+            "vocalist": b.get("vocalist", ""),
+            "is_adlib": bool(b.get("is_adlib", False)),
+            "interaction": str(b.get("interaction", "lead")),
             "is_user_edited": False,
             "start_sec": b["start_sec"],
             "end_sec": b["end_sec"],

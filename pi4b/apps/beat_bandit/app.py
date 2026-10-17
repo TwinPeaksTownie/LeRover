@@ -479,7 +479,7 @@ class BeatBanditApp(BaseApp):
             "elbow_flex": float(stand["elbow_flex"]),
             "wrist_flex": float(stand["wrist_flex"]),
             "wrist_roll": float(stand["wrist_roll"]),
-            "gripper": float(stand["gripper"]),
+            "gripper": max(1.0, float(stand["gripper"])),
         }
 
         # Dynamic Calibration: Servos 7 and 8 computed from canonical follower.json bounds

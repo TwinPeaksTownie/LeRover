@@ -1072,9 +1072,62 @@ export function bindBeatBanditEvents() {
                 renderTimeline();
             } else if (id === 'inspBasePose') {
                 selectedMoveBlock.pose_name = val;
+                selectedMoveBlock.mid_pose = val;
+                selectedMoveBlock.is_user_edited = true;
+                selectedMoveBlock.user_override = true;
+                const ovChk = document.getElementById('inspUserOverride');
+                if (ovChk) ovChk.checked = true;
+
+                const spineList = (activeChoreoData && activeChoreoData.tracks)
+                    ? (activeChoreoData.tracks.spine_gaze || activeChoreoData.tracks.body_pose || [])
+                    : [];
+                const curIdx = spineList.findIndex(b => b.id === selectedMoveBlock.id);
+                const prevBlock = (curIdx > 0) ? spineList[curIdx - 1] : null;
+
+                if (val === 'arch') {
+                    selectedMoveBlock.pattern = 'arch_return_stand';
+                    selectedMoveBlock.start_pose = 'arch';
+                    selectedMoveBlock.end_pose = 'stand';
+                    selectedMoveBlock.head_pitch = 'up';
+                    selectedMoveBlock.neck_pitch_rom = 50.0;
+                    const hpSel = document.getElementById('inspHeadPitch');
+                    if (hpSel) hpSel.value = 'up';
+                    if (prevBlock) {
+                        prevBlock.pattern = 'lead_in_to_arch';
+                        prevBlock.mid_pose = 'stand';
+                        prevBlock.end_pose = 'arch';
+                        prevBlock.pose_name = 'stand';
+                        prevBlock.is_user_edited = true;
+                        prevBlock.user_override = true;
+                    }
+                } else {
+                    if (prevBlock && prevBlock.pattern === 'lead_in_to_arch') {
+                        prevBlock.pattern = 'hold_stand';
+                        prevBlock.mid_pose = 'stand';
+                        prevBlock.end_pose = 'stand';
+                        prevBlock.pose_name = 'stand';
+                    }
+                    if (val === 'stand') {
+                        selectedMoveBlock.pattern = 'hold_stand';
+                        selectedMoveBlock.start_pose = 'stand';
+                        selectedMoveBlock.end_pose = 'stand';
+                        selectedMoveBlock.head_pitch = 'level';
+                        selectedMoveBlock.neck_pitch_rom = 70.0;
+                        const hpSel = document.getElementById('inspHeadPitch');
+                        if (hpSel) hpSel.value = 'level';
+                    } else {
+                        selectedMoveBlock.pattern = 'stand_to_pose';
+                        selectedMoveBlock.end_pose = val;
+                    }
+                }
                 renderTimeline();
             } else if (id === 'inspHeadPitch') {
                 selectedMoveBlock.head_pitch = val;
+                selectedMoveBlock.neck_pitch_rom = (val === 'up') ? 50.0 : ((val === 'down') ? 85.0 : 70.0);
+                selectedMoveBlock.is_user_edited = true;
+                selectedMoveBlock.user_override = true;
+                const ovChk = document.getElementById('inspUserOverride');
+                if (ovChk) ovChk.checked = true;
                 renderTimeline();
             } else if (id === 'inspGantryMode') {
                 selectedMoveBlock.mode = val;
@@ -1086,6 +1139,7 @@ export function bindBeatBanditEvents() {
                     throw new TypeError(`Invalid transition slider value: ${val}`);
                 }
                 selectedMoveBlock.transition_sec = parsedVal;
+                selectedMoveBlock.is_user_edited = true;
                 const v = document.getElementById('inspTransVal');
                 if (v) v.innerText = `${parsedVal.toFixed(1)}s`;
                 renderTimeline();
@@ -1107,11 +1161,13 @@ export function bindBeatBanditEvents() {
                 renderTimeline();
             } else if (id === 'inspGrooveSlider') {
                 selectedMoveBlock.groove_intensity = parseFloat((parseInt(val, 10) / 100).toFixed(2));
+                selectedMoveBlock.is_user_edited = true;
                 const v = document.getElementById('inspGrooveVal');
                 if (v) v.innerText = `${val}%`;
                 renderTimeline();
             } else if (id === 'inspTiltSlider') {
                 selectedMoveBlock.tilt_deg = parseFloat(val);
+                selectedMoveBlock.is_user_edited = true;
                 const v = document.getElementById('inspTiltVal');
                 if (v) v.innerText = `${val > 0 ? '+' : ''}${val}°`;
                 renderTimeline();
@@ -1145,6 +1201,7 @@ export function bindBeatBanditEvents() {
                 renderTimeline();
             } else if (id === 'inspUserOverride') {
                 selectedMoveBlock.user_override = e.target.checked;
+                selectedMoveBlock.is_user_edited = e.target.checked;
                 renderTimeline();
             } else if (id === 'inspBounceEnabled') {
                 if (!selectedMoveBlock.bounce_modifier) {
@@ -1470,6 +1527,12 @@ export function bindBeatBanditEvents() {
 
         if (!p.torso_s1) p.torso_s1 = {};
         p.torso_s1.audience_counter_probability = torsoCounterVal / 100.0;
+        const elGrooveProb = document.getElementById('bbSliderGrooveProb');
+        const elGrooveHold = document.getElementById('bbSliderGrooveHold');
+        const elGrooveGlide = document.getElementById('bbSliderGrooveGlide');
+        if (elGrooveProb) p.torso_s1.groove_probability = parseFloat(elGrooveProb.value) / 100.0;
+        if (elGrooveHold) p.torso_s1.hold_groove_intensity = parseFloat(elGrooveHold.value) / 100.0;
+        if (elGrooveGlide) p.torso_s1.glide_groove_intensity = parseFloat(elGrooveGlide.value) / 100.0;
 
         const elGanProb = document.getElementById('bbSliderGantryProb');
         const elGanDropSpd = document.getElementById('bbSliderGantryDropSpd');
@@ -1529,7 +1592,7 @@ export function bindBeatBanditEvents() {
         if (el) el.addEventListener('input', handleSettingsSliderInput);
     });
 
-    ['bbSliderPedShiftProb', 'bbSliderTorsoCounterProb', 'bbSliderPedLeftRom', 'bbSliderPedRightRom', 'bbSliderGantryProb', 'bbSliderGantryDropSpd', 'bbSliderHeadTiltCenterProb', 'bbSliderHeadTiltSnapProb', 'bbSliderHeadTiltRom', 'bbSliderHeadRollSweep', 'bbSliderMaxArches', 'bbSliderMinSeparation'].forEach(id => {
+    ['bbSliderPedShiftProb', 'bbSliderTorsoCounterProb', 'bbSliderPedLeftRom', 'bbSliderPedRightRom', 'bbSliderGrooveProb', 'bbSliderGrooveHold', 'bbSliderGrooveGlide', 'bbSliderGantryProb', 'bbSliderGantryDropSpd', 'bbSliderHeadTiltCenterProb', 'bbSliderHeadTiltSnapProb', 'bbSliderHeadTiltRom', 'bbSliderHeadRollSweep', 'bbSliderMaxArches', 'bbSliderMinSeparation'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.addEventListener('input', handleProbabilitiesSliderInput);
     });
@@ -1549,7 +1612,7 @@ export function bindBeatBanditEvents() {
         setActiveProbabilitiesData({
             pedestal_s7: { vocal_start_shift_probability: 0.55, target_rom: { shift_left: 42.0, shift_right: 58.0, center: 50.0 }, transition_beats: { vocal_shift: 1.0, return_center: 2.0, hold: 1.0 } },
             gantry_s8: { non_drop_move_probability: 0.65, move_type_probabilities: { full_glide: 0.40, early_step: 0.30, late_step: 0.30 }, drop_targets_rom: [85.0, 15.0], normal_targets_rom_left: [15.0, 40.0], normal_targets_rom_right: [60.0, 85.0], speeds: { drop_glide: 700, drop_hold: 600, hold: 250, min_glide: 350, max_glide: 700 } },
-            torso_s1: { audience_counter_probability: 0.80 },
+            torso_s1: { audience_counter_probability: 0.80, groove_probability: 0.40, hold_groove_intensity: 0.50, glide_groove_intensity: 0.35 },
             head_tilt_s5: { center_probability: 0.70, snap_pulse_probability: 0.20, continuous_roll_probability: 0.10, snap_pulse_left_rom: 42.0, snap_pulse_right_rom: 58.0, snap_pulse_duration_sec: 0.8, continuous_roll_amplitude_rom: 8.0, continuous_roll_freq_hz: 1.0, center_rom: 50.0 },
             neck_pitch_s4: { up_probability: 0.15, down_probability: 0.05, level_probability: 0.80, pitch_up_rom: 50.0, pitch_down_rom: 85.0, pitch_level_rom: 70.0 },
             spine_gaze: { max_climax_arches: 2, min_separation_bars: 4 },

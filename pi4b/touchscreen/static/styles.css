@@ -1234,19 +1234,42 @@ html, body {
     display: inline-block;
 }
 
-/* 5th Track: Vocal Style / Lyrics Blocks */
-.block-vocal-conversational {
+/* 5th Track: Vocal Style / Lyrics Blocks & Multi-Vocalist Color Palette */
+.block-vocal-conversational,
+.block-singer-0 {
     background: linear-gradient(135deg, #0284c7, #0369a1);
     border-color: #38bdf8;
     color: #ffffff;
     box-shadow: 0 2px 8px rgba(2, 132, 199, 0.4);
 }
 
-.block-vocal-belting {
+.block-singer-1 {
+    background: linear-gradient(135deg, #db2777, #be185d);
+    border-color: #f472b6;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(219, 39, 119, 0.45);
+}
+
+.block-vocal-belting,
+.block-singer-2 {
     background: linear-gradient(135deg, #ea580c, #c2410c);
     border-color: #fb923c;
     color: #ffffff;
     box-shadow: 0 2px 8px rgba(234, 88, 12, 0.5);
+}
+
+.block-singer-3 {
+    background: linear-gradient(135deg, #059669, #047857);
+    border-color: #34d399;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(5, 150, 105, 0.45);
+}
+
+.block-singer-4 {
+    background: linear-gradient(135deg, #7c3aed, #5b21b6);
+    border-color: #a78bfa;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(124, 58, 237, 0.45);
 }
 
 /* Separated 2-Level Ruler: Top level for time ticks, Bottom level for section pills */

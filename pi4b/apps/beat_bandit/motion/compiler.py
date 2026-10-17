@@ -327,12 +327,25 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
             if "is_user_edited" in seg:
                 is_edited = bool(seg["is_user_edited"])
 
+            sec_header = str(seg["section_header"]) if "section_header" in seg and seg["section_header"] else ""
+            sec_type_val = str(seg["section_type"]) if "section_type" in seg and seg["section_type"] else ""
+            vocalist_val = str(seg["vocalist"]).strip() if "vocalist" in seg and seg["vocalist"] else ""
+            if not vocalist_val and ":" in sec_header:
+                vocalist_val = sec_header.split(":", 1)[1].strip()
+            is_adlib_val = bool(seg["is_adlib"]) if "is_adlib" in seg else False
+            interaction_val = str(seg["interaction"]) if "interaction" in seg and seg["interaction"] else "lead"
+
             sorted_lyrics.append({
                 "id": seg_id,
                 "name": seg_name,
                 "text": seg_text,
                 "original_asr_text": orig_asr,
                 "type": seg_type,
+                "section_type": sec_type_val,
+                "section_header": sec_header,
+                "vocalist": vocalist_val,
+                "is_adlib": is_adlib_val,
+                "interaction": interaction_val,
                 "is_user_edited": is_edited,
                 "start_sec": round(st, 2),
                 "end_sec": round(et, 2),
@@ -345,76 +358,181 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
             })
     sorted_lyrics.sort(key=lambda x: x["start_sec"])
 
+    mouth_env = analysis["mouth_envelope_50hz"] if ("mouth_envelope_50hz" in analysis and isinstance(analysis["mouth_envelope_50hz"], list)) else []
+    amp_env = analysis["amplitude_envelope_50hz"] if ("amplitude_envelope_50hz" in analysis and isinstance(analysis["amplitude_envelope_50hz"], list)) else []
+    raw_drops = analysis["drops"] if ("drops" in analysis and isinstance(analysis["drops"], list)) else []
+    drop_secs = [float(d["drop_sec"]) for d in raw_drops if isinstance(d, dict) and "drop_sec" in d]
+
+    def _make_gap_chunk(c_st: float, c_et: float, label: str) -> Dict[str, Any]:
+        s_beat = sec_to_beat_index(c_st, beat_times)
+        e_beat = max(s_beat + 1, sec_to_beat_index(c_et, beat_times))
+        has_vocal_energy = False
+        if mouth_env:
+            s_idx = max(0, int(c_st * 50))
+            e_idx = min(len(mouth_env), int(c_et * 50))
+            sub_env = [float(v) for v in mouth_env[s_idx:e_idx]]
+            if sub_env:
+                avg_m = sum(sub_env) / len(sub_env)
+                max_m = max(sub_env)
+                active_15 = sum(1 for v in sub_env if v >= 15.0) / len(sub_env)
+                active_5 = sum(1 for v in sub_env if v >= 5.0) / len(sub_env)
+                if avg_m >= 8.0 or active_15 >= 0.20 or (max_m >= 10.0 and active_5 >= 0.12):
+                    has_vocal_energy = True
+
+        if has_vocal_energy:
+            return {
+                "id": f"voc_{abs(hash((round(c_st, 2), round(c_et, 2)))) % 1000000:06x}",
+                "name": f"{label} (Vocal)",
+                "text": "[Vocal]",
+                "type": "lyric",
+                "is_user_edited": False,
+                "start_sec": round(c_st, 2),
+                "end_sec": round(c_et, 2),
+                "duration": round(c_et - c_st, 2),
+                "start_beat": s_beat,
+                "end_beat": e_beat,
+                "duration_beats": e_beat - s_beat,
+                "measure": s_beat // 4,
+                "is_vocal": True,
+            }
+        return {
+            "id": f"inst_{abs(hash((round(c_st, 2), round(c_et, 2)))) % 1000000:06x}",
+            "name": label,
+            "text": "",
+            "type": "instrumental",
+            "is_user_edited": False,
+            "start_sec": round(c_st, 2),
+            "end_sec": round(c_et, 2),
+            "duration": round(c_et - c_st, 2),
+            "start_beat": s_beat,
+            "end_beat": e_beat,
+            "duration_beats": e_beat - s_beat,
+            "measure": s_beat // 4,
+            "is_vocal": False,
+        }
+
+    def _find_acoustic_breakpoints(gap_start: float, gap_end: float, beats_in_gap: List[float]) -> List[float]:
+        """Detects musical transition timestamps (drops, sharp amplitude entrances, and vocal bursts)
+        within an instrumental/intro span so block boundaries align with audible changes.
+        """
+        if len(beats_in_gap) < 4 or (gap_end - gap_start) < 4.5:
+            return []
+
+        anchors: List[float] = []
+
+        def _add_anchor(t_val: float, min_dist: float = 1.8) -> None:
+            t_r = round(float(t_val), 2)
+            if t_r <= gap_start + 1.5 or t_r >= gap_end - 1.5:
+                return
+            if all(abs(t_r - a) >= min_dist for a in anchors):
+                anchors.append(t_r)
+
+        # 1. Beat Drops: snap each drop inside the gap to the exact beat where amplitude steps up sharpest
+        for d_sec in drop_secs:
+            if gap_start + 1.5 < d_sec < gap_end - 1.5:
+                nearby_beats = [b for b in beats_in_gap if abs(b - d_sec) <= 0.65]
+                best_b = d_sec
+                if nearby_beats and amp_env:
+                    def _drop_step_score(b_t: float) -> float:
+                        pre_sl = amp_env[max(0, int((b_t - 0.55) * 50)):max(1, int(b_t * 50))]
+                        post_sl = amp_env[max(0, int(b_t * 50)):min(len(amp_env), int((b_t + 0.55) * 50))]
+                        pre_m = (sum(pre_sl) / len(pre_sl)) if pre_sl else 0.0
+                        post_m = (sum(post_sl) / len(post_sl)) if post_sl else 0.0
+                        return (post_m - pre_m) + 0.3 * post_m
+                    best_b = max(nearby_beats, key=_drop_step_score)
+                elif nearby_beats:
+                    best_b = min(nearby_beats, key=lambda b: abs(b - d_sec))
+                _add_anchor(best_b, min_dist=2.0)
+
+        # 2. Sharp Amplitude Step-Changes (e.g. horn/piano/drum entrance in an intro)
+        if amp_env and len(beats_in_gap) >= 6:
+            for bi in range(4, len(beats_in_gap) - 2):
+                b_prev = beats_in_gap[bi - 4]
+                b_cur = beats_in_gap[bi]
+                b_one = beats_in_gap[bi + 1]
+                b_next = beats_in_gap[min(len(beats_in_gap) - 1, bi + 2)]
+                pre_slice = amp_env[max(0, int(b_prev * 50)):min(len(amp_env), int(b_cur * 50))]
+                cur_slice = amp_env[max(0, int(b_cur * 50)):min(len(amp_env), int(b_one * 50))]
+                post_slice = amp_env[max(0, int(b_cur * 50)):min(len(amp_env), int(b_next * 50))]
+                if not pre_slice or not cur_slice or not post_slice:
+                    continue
+                pre_avg = sum(pre_slice) / len(pre_slice)
+                cur_avg = sum(cur_slice) / len(cur_slice)
+                post_avg = sum(post_slice) / len(post_slice)
+                post_max = max(post_slice)
+                if (
+                    post_max >= 0.55
+                    and cur_avg >= max(0.32, pre_avg * 1.65)
+                    and post_avg >= max(0.32, pre_avg * 1.85)
+                    and (post_avg - pre_avg) >= 0.14
+                ):
+                    _add_anchor(b_cur, min_dist=2.5)
+
+        # 3. Vocal-Energy Bursts (e.g. pre-drop vocal sample / chant in an intro)
+        if mouth_env and len(beats_in_gap) >= 6:
+            for bi in range(1, len(beats_in_gap) - 2):
+                b_prev = beats_in_gap[bi - 1]
+                b_cur = beats_in_gap[bi]
+                b_one = beats_in_gap[bi + 1]
+                b_win = beats_in_gap[min(len(beats_in_gap) - 1, bi + 3)]
+                pre_m = mouth_env[max(0, int(b_prev * 50)):min(len(mouth_env), int(b_cur * 50))]
+                cur_m = mouth_env[max(0, int(b_cur * 50)):min(len(mouth_env), int(b_one * 50))]
+                win_m = mouth_env[max(0, int(b_cur * 50)):min(len(mouth_env), int(b_win * 50))]
+                if not pre_m or not cur_m or not win_m:
+                    continue
+                pre_max = max(pre_m)
+                cur_max = max(cur_m)
+                win_max = max(win_m)
+                win_active = sum(1 for v in win_m if float(v) >= 5.0) / len(win_m)
+                if pre_max < 3.0 and cur_max >= 8.0 and win_max >= 10.0 and win_active >= 0.12:
+                    _add_anchor(b_cur, min_dist=1.8)
+
+        anchors.sort()
+        return anchors
+
     def sub_chunk_instrumental(gap_start: float, gap_end: float, base_name: str) -> List[Dict[str, Any]]:
         gap_dur = gap_end - gap_start
         if gap_dur <= 0.2:
             return []
 
         beats_in_gap = [b for b in beat_times if gap_start <= b <= gap_end]
-        if len(beats_in_gap) <= 12 or gap_dur < 6.0:
-            s_beat = sec_to_beat_index(gap_start, beat_times)
-            e_beat = max(s_beat + 1, sec_to_beat_index(gap_end, beat_times))
-            return [{
-                "id": f"inst_{abs(hash((gap_start, gap_end))) % 1000000:06x}",
-                "name": base_name,
-                "text": "",
-                "type": "instrumental",
-                "is_user_edited": False,
-                "start_sec": round(gap_start, 2),
-                "end_sec": round(gap_end, 2),
-                "duration": round(gap_dur, 2),
-                "start_beat": s_beat,
-                "end_beat": e_beat,
-                "duration_beats": e_beat - s_beat,
-                "measure": s_beat // 4,
-                "is_vocal": False,
-            }]
+        if len(beats_in_gap) <= 8 and gap_dur < 5.0:
+            return [_make_gap_chunk(gap_start, gap_end, base_name)]
+
+        anchors = _find_acoustic_breakpoints(gap_start, gap_end, beats_in_gap)
+        waypoints = [gap_start] + anchors + [gap_end]
+
+        cut_points: List[float] = [gap_start]
+        step = 8  # 8-beat (2-bar) musical phrase subdivision between acoustic anchors
+        for w_idx in range(len(waypoints) - 1):
+            seg_st = waypoints[w_idx]
+            seg_et = waypoints[w_idx + 1]
+            seg_dur = seg_et - seg_st
+            seg_beats = [b for b in beats_in_gap if seg_st + 0.25 <= b <= seg_et - 0.25]
+
+            if len(seg_beats) >= 13 or seg_dur >= 7.2:
+                # Anchor 8-beat subdivisions backward from seg_et so bars lock onto the upcoming transition/verse downbeat
+                sub_cuts: List[float] = []
+                idx_cursor = len(seg_beats) - step
+                while idx_cursor >= 0:
+                    cand_b = seg_beats[idx_cursor]
+                    if (cand_b - seg_st) >= 2.5 and (seg_et - cand_b) >= 2.5:
+                        sub_cuts.append(cand_b)
+                    idx_cursor -= step
+                sub_cuts.reverse()
+                cut_points.extend(sub_cuts)
+
+            if seg_et > cut_points[-1] + 0.2:
+                cut_points.append(seg_et)
 
         chunks = []
-        c_st = gap_start
-        step = 8  # Subdivide instrumental gaps into 8-beat (2-measure) musical phrases
-        for i in range(step, len(beats_in_gap), step):
-            c_et = beats_in_gap[i]
-            if (gap_end - c_et) < 3.0:
-                break
-            if c_et > c_st + 0.5:
-                s_beat = sec_to_beat_index(c_st, beat_times)
-                e_beat = max(s_beat + 1, sec_to_beat_index(c_et, beat_times))
-                chunks.append({
-                    "id": f"inst_{abs(hash((c_st, c_et))) % 1000000:06x}",
-                    "name": f"{base_name} Pt {len(chunks) + 1}",
-                    "text": "",
-                    "type": "instrumental",
-                    "is_user_edited": False,
-                    "start_sec": round(c_st, 2),
-                    "end_sec": round(c_et, 2),
-                    "duration": round(c_et - c_st, 2),
-                    "start_beat": s_beat,
-                    "end_beat": e_beat,
-                    "duration_beats": e_beat - s_beat,
-                    "measure": s_beat // 4,
-                    "is_vocal": False,
-                })
-                c_st = c_et
-
-        if gap_end > c_st + 0.2:
-            s_beat = sec_to_beat_index(c_st, beat_times)
-            e_beat = max(s_beat + 1, sec_to_beat_index(gap_end, beat_times))
-            chunks.append({
-                "id": f"inst_{abs(hash((c_st, gap_end))) % 1000000:06x}",
-                "name": f"{base_name} Pt {len(chunks) + 1}" if chunks else base_name,
-                "text": "",
-                "type": "instrumental",
-                "is_user_edited": False,
-                "start_sec": round(c_st, 2),
-                "end_sec": round(gap_end, 2),
-                "duration": round(gap_end - c_st, 2),
-                "start_beat": s_beat,
-                "end_beat": e_beat,
-                "duration_beats": e_beat - s_beat,
-                "measure": s_beat // 4,
-                "is_vocal": False,
-            })
+        for ci in range(len(cut_points) - 1):
+            c_st = cut_points[ci]
+            c_et = cut_points[ci + 1]
+            if c_et <= c_st + 0.2:
+                continue
+            lbl = f"{base_name} Pt {len(chunks) + 1}" if len(cut_points) > 2 else base_name
+            chunks.append(_make_gap_chunk(c_st, c_et, lbl))
         return chunks
 
     master_blocks: List[Dict[str, Any]] = []
@@ -653,11 +771,18 @@ def compile_choreography_tracks(
             existing_tracks = existing_choreography["tracks"]
         if "blocks" in existing_choreography:
             existing_master_blocks = existing_choreography["blocks"]
-    edited_master_by_id = {b["id"]: b for b in existing_master_blocks if "is_user_edited" in b and b["is_user_edited"]}
+    edited_master_by_id = {
+        b["id"]: b
+        for b in existing_master_blocks
+        if ("is_user_edited" in b and b["is_user_edited"]) or ("user_override" in b and b["user_override"])
+    }
 
     has_user_edits = bool(edited_master_by_id)
     for ch_moves in existing_tracks.values():
-        if any("is_user_edited" in m and m["is_user_edited"] for m in ch_moves):
+        if any(
+            ("is_user_edited" in m and m["is_user_edited"]) or ("user_override" in m and m["user_override"])
+            for m in ch_moves
+        ):
             has_user_edits = True
             break
             
@@ -682,7 +807,7 @@ def compile_choreography_tracks(
             ch_list = existing_tracks[ch]
         for m in ch_list:
             is_m_edited = False
-            if "is_user_edited" in m and m["is_user_edited"]:
+            if ("is_user_edited" in m and m["is_user_edited"]) or ("user_override" in m and m["user_override"]):
                 is_m_edited = True
             elif "block_id" in m and m["block_id"] in edited_master_by_id:
                 is_m_edited = True
@@ -762,6 +887,12 @@ def compile_choreography_tracks(
         is_vocal = False
         if "is_vocal" in blk:
             is_vocal = bool(blk["is_vocal"])
+        is_adlib = False
+        if "is_adlib" in blk:
+            is_adlib = bool(blk["is_adlib"])
+        interaction = "lead"
+        if "interaction" in blk and blk["interaction"]:
+            interaction = str(blk["interaction"])
         blk_id = blk["id"]
         blk_name = blk["name"]
         is_intro = (b_et <= first_vocal_sec)
@@ -814,6 +945,11 @@ def compile_choreography_tracks(
                     else:
                         target_rom = float(gan_cfg["drop_targets_rom"][1])
                     g_spd = int(gan_cfg["speeds"]["drop_glide"])
+            elif interaction == "call_response":
+                # Keep gantry stationary during call-and-response vocal exchanges so 90-degree pedestal turns take center stage
+                g_mode = "hold"
+                target_rom = cur_rom
+                g_spd = int(gan_cfg["speeds"]["hold"])
             else:
                 move_prob = float(gan_cfg["non_drop_move_probability"])
                 full_glide_p = float(gan_cfg["move_type_probabilities"]["full_glide"])
@@ -946,32 +1082,20 @@ def compile_choreography_tracks(
                 end_pose = "stand"
                 trans_sec = 0.5
             elif is_climax_arch:
-                # Reserved peak climax moment: execute dramatic arch from stand
-                spine_pattern = "stand_to_pose"
-                start_pose = "stand"  # Lead-in ensures stand; enforce for clean kinematics
+                # Reserved peak climax moment: starts already in arch (from previous block's abrupt lead-in)
+                # and uses the entire block duration to slowly return to stand.
+                spine_pattern = "arch_return_stand"
+                start_pose = "arch"
                 mid_pose = "arch"
-                end_pose = "arch"
-                trans_sec = 0.5
+                end_pose = "stand"
+                trans_sec = 0.2
             elif next_is_climax:
-                # Lead-in block immediately preceding a climax arch: guarantee smooth return to stand
-                available_poses = ["squat", "tiptoe"]
-                if start_pose == "stand":
-                    spine_r = rng.random()
-                    if spine_r < 0.60:
-                        spine_pattern = "hold_stand"
-                        mid_pose = "stand"
-                        end_pose = "stand"
-                        trans_sec = 0.5
-                    else:
-                        spine_pattern = "stand_dip_stand"
-                        mid_pose = rng.choice(available_poses)
-                        end_pose = "stand"
-                        trans_sec = 0.4
-                else:
-                    spine_pattern = "return_stand_mid"
-                    mid_pose = start_pose
-                    end_pose = "stand"
-                    trans_sec = 0.45
+                # Lead-in block immediately preceding a climax arch: hold/return to stand, then
+                # abruptly travel to arch at the very end of this block so the robot hits arch at the start of the climax block.
+                spine_pattern = "lead_in_to_arch"
+                mid_pose = "stand"
+                end_pose = "arch"
+                trans_sec = 0.35
             elif start_pose == "stand":
                 available_poses = ["squat", "tiptoe"]  # arch is reserved exclusively for climax blocks
                 spine_r = rng.random()
@@ -1008,11 +1132,17 @@ def compile_choreography_tracks(
                     end_pose = "stand"
                     trans_sec = 0.6
 
-            if end_pose == "arch" or mid_pose == "arch":
+            if mid_pose == "arch":
                 head_pitch_mode = "up"
                 neck_pitch_rom = 50.0
 
             prev_state["spine_pose"] = end_pose
+            if mid_pose == "arch":
+                display_pose = "arch"
+            elif spine_pattern == "lead_in_to_arch":
+                display_pose = "stand"
+            else:
+                display_pose = end_pose
 
             spine_moves.append({
                 "id": f"sp_{blk_id}",
@@ -1021,7 +1151,7 @@ def compile_choreography_tracks(
                 "start_pose": start_pose,
                 "mid_pose": mid_pose,
                 "end_pose": end_pose,
-                "pose_name": end_pose,
+                "pose_name": display_pose,
                 "pattern": spine_pattern,
                 "head_pitch": head_pitch_mode,
                 "neck_pitch_rom": neck_pitch_rom,
@@ -1053,11 +1183,28 @@ def compile_choreography_tracks(
             center_rom = float(ped_cfg["target_rom"]["center"])
             is_final_block = (blk_idx == len(timeline_blocks) - 1)
 
+            sec_per_beat = (60.0 / bpm)
+            p_trans_override = None
+
             if is_final_block and sec_type == "outro":
                 # Smoothly return home on the final outro block
                 p_mode = "return_center" if cur_p != center_rom else "center_hold"
                 target_p_rom = center_rom
                 trans_beats = float(ped_cfg["transition_beats"]["return_center"])
+            elif interaction == "call_response":
+                # 90-degree pedestal turn back and forth across center (+45.1° at 66.7% ROM <-> -45.1° at 33.3% ROM)
+                if is_adlib:
+                    target_p_rom = 33.3
+                    p_mode = "shift_right"
+                else:
+                    target_p_rom = 66.7
+                    p_mode = "shift_left"
+                p_trans_override = min(0.35, max(0.18, b_dur * 0.45))
+                trans_beats = round(p_trans_override / sec_per_beat, 2)
+            elif interaction == "self_echo":
+                p_mode = "hold"
+                target_p_rom = cur_p
+                trans_beats = float(ped_cfg["transition_beats"]["hold"])
             else:
                 # Evaluate stage shifts across every phrase block, boosting on section changes, choruses, drops, and instrumental breaks
                 shift_prob = vocal_shift_p
@@ -1086,8 +1233,7 @@ def compile_choreography_tracks(
                     trans_beats = float(ped_cfg["transition_beats"]["hold"])
 
             prev_state["pedestal_rom"] = target_p_rom
-            sec_per_beat = (60.0 / bpm)
-            p_trans = float(trans_beats * sec_per_beat)
+            p_trans = float(p_trans_override) if p_trans_override is not None else float(trans_beats * sec_per_beat)
             target_deg = round((float(target_p_rom) - 50.0) * 2.7, 1)
 
             s7_moves.append({
@@ -1114,22 +1260,21 @@ def compile_choreography_tracks(
         else:
             torso_cfg = probs["torso_s1"]
             counter_p = float(torso_cfg["audience_counter_probability"])
-            facing_mode = "audience_counter" if rng.random() < counter_p else "base_aligned"
-
-            if is_drop_hit or sec_type in ("chorus", "drop", "climax", "solo"):
-                groove_intensity = 1.0
-                facing_mode = "audience_counter"
-            elif not is_vocal and sec_type not in ("intro", "outro"):
-                groove_intensity = 1.0
-            elif sec_type in ("intro", "outro") and not is_vocal and sec_energy < 0.35:
-                groove_intensity = 0.0
+            if interaction == "call_response":
                 facing_mode = "base_aligned"
-            elif facing_mode == "audience_counter" and sec_energy >= 0.65 and rng.random() < 0.45:
-                groove_intensity = 1.0
-            elif facing_mode == "base_aligned" and sec_energy < 0.30:
-                groove_intensity = 0.0
+            elif is_drop_hit or sec_type in ("chorus", "drop", "climax", "solo"):
+                facing_mode = "audience_counter"
             else:
-                groove_intensity = 0.5
+                facing_mode = "audience_counter" if rng.random() < counter_p else "base_aligned"
+
+            groove_prob = float(torso_cfg["groove_probability"]) if "groove_probability" in torso_cfg else 0.40
+            hold_g = float(torso_cfg["hold_groove_intensity"]) if "hold_groove_intensity" in torso_cfg else 0.50
+            glide_g = float(torso_cfg["glide_groove_intensity"]) if "glide_groove_intensity" in torso_cfg else 0.35
+            s8_cur_mode = str(s8_moves[-1]["mode"]) if (s8_moves and "mode" in s8_moves[-1]) else "hold"
+            if rng.random() < groove_prob:
+                groove_intensity = hold_g if s8_cur_mode == "hold" else glide_g
+            else:
+                groove_intensity = 0.0
 
             s1_moves.append({
                 "id": f"s1_{blk_id}",

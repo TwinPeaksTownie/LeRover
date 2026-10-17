@@ -40,7 +40,10 @@
     }
   },
   "torso_s1": {
-    "audience_counter_probability": 0.8
+    "audience_counter_probability": 0.8,
+    "groove_probability": 0.4,
+    "hold_groove_intensity": 0.5,
+    "glide_groove_intensity": 0.35
   },
   "head_tilt_s5": {
     "center_probability": 0.7,
