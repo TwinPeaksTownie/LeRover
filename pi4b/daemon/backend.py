@@ -579,7 +579,7 @@ class RobotBackend:
                 with self._lock:
                     if volt_samples:
                         self.bus_voltage = round(sum(volt_samples) / len(volt_samples), 1)
-                    elif not any(s["connected"] for s in self.servos.values()) and not self.is_gantry_moving():
+                    else:
                         self.bus_voltage = None
             except Exception as e:
                 logger.debug("Servo telemetry read error: %s", e)
