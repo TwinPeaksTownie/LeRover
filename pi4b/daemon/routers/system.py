@@ -11,7 +11,7 @@ from pi4b.media.audio_player import get_audio_file, play_audio
 router = APIRouter()
 
 @router.post("/vosk/start")
-async def start_vosk():
+def start_vosk():
     try:
         subprocess.run(["sudo", "-n", "systemctl", "start", "vosk-server.service"], check=False)
         return {"status": "ok", "launched": True, "vosk_ready": False}
@@ -19,8 +19,8 @@ async def start_vosk():
         logging.error(f"Failed to launch Vosk: {e}")
         return {"status": "failed"}
 
-@router.get("/vosk/status")
-async def vosk_status():
+@router.api_route("/vosk/status", methods=["GET"])
+def vosk_status():
     try:
         req = urllib.request.Request("http://127.0.0.1:8059/health", method="GET")
         with urllib.request.urlopen(req, timeout=1.0) as response:
@@ -37,7 +37,7 @@ class PedestalStepRequest(BaseModel):
     app_name: Optional[str] = "ui"
 
 @router.post("/pedestal_step")
-async def step_pedestal(cmd: PedestalStepRequest, request: Request):
+def step_pedestal(cmd: PedestalStepRequest, request: Request):
     backend = request.app.state.backend
     app_manager = request.app.state.app_manager
     if not app_manager.has_control(cmd.app_name):
@@ -74,7 +74,7 @@ class SyncPositionRequest(BaseModel):
     app_name: Optional[str] = "ui"
 
 @router.post("/sync_position")
-async def sync_position(cmd: SyncPositionRequest, request: Request):
+def sync_position(cmd: SyncPositionRequest, request: Request):
     backend = request.app.state.backend
     app_manager = request.app.state.app_manager
     if not app_manager.has_control(cmd.app_name):

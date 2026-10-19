@@ -25,7 +25,7 @@ class TorqueCommand(BaseModel):
     servo_id: Optional[int] = None
 
 @router.post("/torque")
-async def set_torque(cmd: TorqueCommand, request: Request):
+def set_torque(cmd: TorqueCommand, request: Request):
     app_manager = request.app.state.app_manager
     backend = request.app.state.backend
     
@@ -40,7 +40,7 @@ async def set_torque(cmd: TorqueCommand, request: Request):
     return {"status": "ok" if success else "error"}
 
 @router.post("/drive")
-async def set_drive(cmd: DriveCommand, request: Request):
+def set_drive(cmd: DriveCommand, request: Request):
     app_manager = request.app.state.app_manager
     backend = request.app.state.backend
     
@@ -51,13 +51,13 @@ async def set_drive(cmd: DriveCommand, request: Request):
     return {"status": "ok"}
 
 @router.post("/speed")
-async def set_speed(cmd: SpeedCommand, request: Request):
+def set_speed(cmd: SpeedCommand, request: Request):
     backend = request.app.state.backend
     new_speed = backend.change_speed_limit(cmd.delta)
     return {"status": "ok", "new_speed": new_speed}
 
 @router.post("/servo")
-async def set_servo(cmd: ServoCommand, request: Request):
+def set_servo(cmd: ServoCommand, request: Request):
     app_manager = request.app.state.app_manager
     backend = request.app.state.backend
     
@@ -87,7 +87,7 @@ class MultiServoCommand(BaseModel):
     speed: Optional[int] = None
 
 @router.post("/multi_servo")
-async def set_multi_servo(cmd: MultiServoCommand, request: Request):
+def set_multi_servo(cmd: MultiServoCommand, request: Request):
     app_manager = request.app.state.app_manager
     backend = request.app.state.backend
     
@@ -102,15 +102,15 @@ async def set_multi_servo(cmd: MultiServoCommand, request: Request):
     return {"status": "ok"}
 
 @router.post("/estop")
-async def emergency_stop(request: Request):
+def emergency_stop(request: Request):
     """Global emergency stop bypasses all locks."""
     request.app.state.backend.emergency_stop()
     for i in range(1, 9):
         request.app.state.backend.set_servo_torque(i, False)
     return {"status": "estopped"}
 
-@router.get("/telemetry")
-async def get_telemetry(request: Request):
+@router.api_route("/telemetry", methods=["GET"])
+def get_telemetry(request: Request):
     backend = request.app.state.backend
     d_tel = backend.get_drivetrain_telemetry()
     s_tel = backend.get_servo_telemetry()
@@ -150,13 +150,13 @@ async def get_telemetry(request: Request):
         "beat_bandit": bb_status,
     }
 
-@router.get("/status")
-async def legacy_status(request: Request):
+@router.api_route("/status", methods=["GET"])
+def legacy_status(request: Request):
     # Backward compatibility alias for cached UI clients
-    return await get_telemetry(request)
+    return get_telemetry(request)
 
-@router.get("/limits")
-async def get_motor_limits(request: Request):
+@router.api_route("/limits", methods=["GET"])
+def get_motor_limits(request: Request):
     backend = request.app.state.backend
     gantry_cfg = backend.follower_config["gantry_8"]
     rmin = int(gantry_cfg["range_min"])
@@ -169,7 +169,7 @@ async def get_motor_limits(request: Request):
         }
     }
 
-@router.get("/debug")
-async def debug_source():
+@router.api_route("/debug", methods=["GET"])
+def debug_source():
     import inspect
     return {"source": inspect.getsource(get_telemetry)}

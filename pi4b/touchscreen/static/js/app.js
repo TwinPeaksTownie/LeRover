@@ -113,6 +113,7 @@ export {
 let previousListenerState = 'IDLE';
 let lastHandledAnalysisTimestamp = 0.0;
 let lastPollStartTime = 0;
+let lastMotorCmdTime = 0;
 
 // ==========================================
 // Dynamic App View Loader
@@ -146,6 +147,7 @@ export async function loadAppViews() {
 // ==========================================
 
 export function rotatePedestal(direction) {
+    lastMotorCmdTime = Date.now();
     const dirStr = direction === 'left' ? 'LEFT' : 'RIGHT';
     const displayEl = document.getElementById('sliderValDisplay');
     const drawerDisplayEl = document.getElementById('drawerSliderValDisplay');
@@ -183,6 +185,7 @@ export function rotatePedestal(direction) {
 }
 
 export function sendSliderMove(targetVal) {
+    lastMotorCmdTime = Date.now();
     const displayEl = document.getElementById('sliderValDisplay');
     const drawerDisplayEl = document.getElementById('drawerSliderValDisplay');
     if (displayEl) {
@@ -498,6 +501,10 @@ export function fetchAndRenderAppsCatalog() {
 
 export function pollTelemetry() {
     const now = Date.now();
+    if (now - lastMotorCmdTime < 450) {
+        setTimeout(pollTelemetry, 450 - (now - lastMotorCmdTime));
+        return;
+    }
     if (isPollingInProgress && (now - lastPollStartTime < 4000)) return;
     setIsPollingInProgress(true);
     lastPollStartTime = now;

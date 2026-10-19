@@ -300,6 +300,8 @@ class AppManager:
                     self.active_proc = None
                     self.active_app = None
                     return False
+                if app_name == "ui" and self.active_app == "joycon_app":
+                    return True
                 return self.active_app == app_name
 
             # In-process or ping-based apps: release lock if timeout expired
@@ -308,6 +310,8 @@ class AppManager:
                 self.active_app = None
 
             if self.active_app == app_name:
+                return True
+            if app_name == "ui" and self.active_app == "joycon_app":
                 return True
             if self.active_app is None and app_name in ("ui", "system", "manual"):
                 return True

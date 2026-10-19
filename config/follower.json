@@ -5,7 +5,11 @@
     "homing_offset": -33,
     "range_min": 743,
     "range_max": 3458,
-    "default_speed": 400
+    "safe_min": 743,
+    "safe_max": 3458,
+    "default_speed": 400,
+    "default_acceleration": 50,
+    "torque_limit": 1000
   },
   "shoulder_lift": {
     "id": 2,
@@ -13,7 +17,11 @@
     "homing_offset": -36,
     "range_min": 915,
     "range_max": 3273,
-    "default_speed": 400
+    "safe_min": 915,
+    "safe_max": 3273,
+    "default_speed": 400,
+    "default_acceleration": 50,
+    "torque_limit": 1000
   },
   "elbow_flex": {
     "id": 3,
@@ -21,7 +29,11 @@
     "homing_offset": 667,
     "range_min": 154,
     "range_max": 2334,
-    "default_speed": 400
+    "safe_min": 154,
+    "safe_max": 2334,
+    "default_speed": 400,
+    "default_acceleration": 50,
+    "torque_limit": 1000
   },
   "wrist_flex": {
     "id": 4,
@@ -29,7 +41,11 @@
     "homing_offset": -69,
     "range_min": 805,
     "range_max": 3142,
-    "default_speed": 400
+    "safe_min": 805,
+    "safe_max": 3142,
+    "default_speed": 400,
+    "default_acceleration": 50,
+    "torque_limit": 1000
   },
   "wrist_roll": {
     "id": 5,
@@ -37,7 +53,11 @@
     "homing_offset": 81,
     "range_min": 66,
     "range_max": 3894,
-    "default_speed": 400
+    "safe_min": 66,
+    "safe_max": 3894,
+    "default_speed": 400,
+    "default_acceleration": 50,
+    "torque_limit": 1000
   },
   "gripper": {
     "id": 6,
@@ -45,7 +65,11 @@
     "homing_offset": 63,
     "range_min": 1456,
     "range_max": 2901,
-    "default_speed": 400
+    "safe_min": 1456,
+    "safe_max": 2901,
+    "default_speed": 400,
+    "default_acceleration": 0,
+    "torque_limit": 1000
   },
   "aux_7": {
     "id": 7,
@@ -53,7 +77,13 @@
     "homing_offset": 0,
     "range_min": 172,
     "range_max": 3924,
-    "default_speed": 400
+    "safe_min": 172,
+    "safe_max": 3650,
+    "default_speed": 2400,
+    "default_acceleration": 200,
+    "torque_limit": 1000,
+    "snap_window_pct": 8.0,
+    "limit_tolerance_pct": 4.0
   },
   "gantry_8": {
     "id": 8,
@@ -61,13 +91,22 @@
     "homing_offset": 0,
     "range_min": 150,
     "range_max": 4700,
-    "default_speed": 400
+    "safe_min": 150,
+    "safe_max": 4700,
+    "default_speed": 400,
+    "default_acceleration": 50,
+    "torque_limit": 1000
   },
   "motion_defaults": {
     "default_speed": 2400,
     "default_acceleration": 50,
     "min_coordinated_speed": 150,
-    "max_coordinated_speed": 3400
+    "max_coordinated_speed": 3400,
+    "torque_limit": 1000,
+    "default_motion_duration_sec": 0.35,
+    "min_motion_duration_sec": 0.25,
+    "motion_ramp_pad_sec": 0.20,
+    "max_consecutive_read_failures": 3
   },
   "velocity_limits": {
     "ticks_per_sec_min": 150,
