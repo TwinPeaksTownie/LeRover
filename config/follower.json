@@ -79,8 +79,8 @@
     "range_max": 3924,
     "safe_min": 172,
     "safe_max": 3924,
-    "default_speed": 400,
-    "default_acceleration": 50,
+    "default_speed": 1600,
+    "default_acceleration": 100,
     "torque_limit": 1000,
     "limit_tolerance_pct": 1.5
   },
