@@ -664,8 +664,23 @@ class RobotBackend:
             self._motion_duration = float(duration) if duration and duration > 0.05 else self.default_motion_duration
             try:
                 self.port_handler.clearPort()
+                if not self._torque_asserted:
+                    tl_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 48, 2)
+                    t_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
+                    for sid_k in targets.keys():
+                        sid_i = int(sid_k)
+                        if sid_i != 8 and sid_i in self.motor_id_to_name:
+                            m_name = self.motor_id_to_name[sid_i]
+                            t_lim = int(self.follower_config[m_name]["torque_limit"])
+                            tl_sync.addParam(sid_i, [t_lim & 0xFF, (t_lim >> 8) & 0xFF])
+                            t_sync.addParam(sid_i, [1])
+                    tl_sync.txPacket()
+                    time.sleep(0.002)
+                    t_sync.txPacket()
+                    self._torque_asserted = True
+                    time.sleep(0.002)
+
                 # Build single sync write packet (start address 41 [SMS_STS_ACC], length 7).
-                # In STS3215 Mode 0, writing Goal_Position (Reg 42-43) automatically enables torque.
                 sync_write = GroupSyncWrite(self.port_handler, self.packet_handler, 41, 7)
                 if acc is not None:
                     acc_val = int(acc)
@@ -720,7 +735,6 @@ class RobotBackend:
                     ]
                     sync_write.addParam(sid, param_data)
                     self.servos[sid]["torque"] = True
-                    self.servos[sid]["normalized"] = round(float(norm_val), 2)
                     self.servos[sid]["target_norm"] = float(norm_val)
 
                 res = sync_write.txPacket()
@@ -844,10 +858,20 @@ class RobotBackend:
                     else:
                         self._motion_duration = self.default_motion_duration
 
+                    if not self.servos[sid]["torque"]:
+                        tl = int(motor_cfg["torque_limit"])
+                        tl_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 48, 2)
+                        tl_sync.addParam(sid, [tl & 0xFF, (tl >> 8) & 0xFF])
+                        tl_sync.txPacket()
+                        time.sleep(0.002)
+                        t_on = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
+                        t_on.addParam(sid, [1])
+                        t_on.txPacket()
+                        time.sleep(0.002)
+
                     servo_acc = int(motor_cfg["default_acceleration"])
 
                     # Write single atomic GroupSyncWrite(41, 7): ACC, Goal_Position, Goal_Time=0, Goal_Speed.
-                    # In STS3215 Mode 0 firmware, writing Goal_Position automatically enables torque.
                     data_write = [
                         servo_acc & 0xFF,
                         raw_target & 0xFF, (raw_target >> 8) & 0xFF,
@@ -862,7 +886,6 @@ class RobotBackend:
                         return False
 
                     self.servos[sid]["torque"] = True
-                    self.servos[sid]["normalized"] = round(float(norm_target), 2)
                     self.servos[sid]["target_norm"] = float(norm_target)
             return True
         except Exception as e:
@@ -870,23 +893,30 @@ class RobotBackend:
             return False
 
     def calc_next_s7_preset(self, curr_pct: float, direction: str) -> Tuple[float, bool]:
-        """Calculates next clean preset percentage relative to current physical hardware position
-        using nearest-slot snapping and hard bumper stops.
+        """Calculates next clean preset percentage relative to current physical hardware position.
         Returns (target_pct, at_limit).
         """
         direction = str(direction).lower()
         clamped_curr = max(0.0, min(100.0, float(curr_pct)))
-        nearest_idx = min(range(len(PEDESTAL_PRESETS)), key=lambda i: abs(PEDESTAL_PRESETS[i] - clamped_curr))
+        tolerance = float(self.follower_config["aux_7"]["limit_tolerance_pct"])
 
         if direction in ("right", "cw"):
-            next_idx = min(len(PEDESTAL_PRESETS) - 1, nearest_idx + 1)
-            target_pct = PEDESTAL_PRESETS[next_idx]
-            at_limit = (next_idx >= len(PEDESTAL_PRESETS) - 1)
+            candidates = [p for p in PEDESTAL_PRESETS if p > clamped_curr + tolerance]
+            if candidates:
+                target_pct = candidates[0]
+                at_limit = (target_pct >= PEDESTAL_PRESETS[-1])
+            else:
+                target_pct = PEDESTAL_PRESETS[-1]
+                at_limit = True
             return target_pct, at_limit
         elif direction in ("left", "ccw"):
-            next_idx = max(0, nearest_idx - 1)
-            target_pct = PEDESTAL_PRESETS[next_idx]
-            at_limit = (next_idx <= 0)
+            candidates = [p for p in PEDESTAL_PRESETS if p < clamped_curr - tolerance]
+            if candidates:
+                target_pct = candidates[-1]
+                at_limit = (target_pct <= PEDESTAL_PRESETS[0])
+            else:
+                target_pct = PEDESTAL_PRESETS[0]
+                at_limit = True
             return target_pct, at_limit
         else:
             raise ValueError(f"Invalid direction: '{direction}'. Expected 'left'/'ccw' or 'right'/'cw'.")
@@ -896,17 +926,14 @@ class RobotBackend:
         Returns (ok, moved, msg, target_pct, at_limit).
         """
         aux7_cfg = self.follower_config["aux_7"]
-        snap_window_pct = float(aux7_cfg["snap_window_pct"])
         limit_tol_pct = float(aux7_cfg["limit_tolerance_pct"])
         with self._lock:
             s7 = self.servos[7]
             in_flight = (time.time() - self._last_servo_cmd_time) < self._motion_duration
-            norm_live = s7["normalized"]
-            target_last = s7["target_norm"]
-            if target_last is not None and (in_flight or norm_live is None or abs(norm_live - target_last) < snap_window_pct):
-                curr_pct = target_last
-            elif norm_live is not None:
-                curr_pct = norm_live
+            if in_flight and s7["target_norm"] is not None:
+                curr_pct = s7["target_norm"]
+            elif s7["normalized"] is not None:
+                curr_pct = s7["normalized"]
             elif s7["raw"] is not None:
                 rmin = aux7_cfg["range_min"]
                 rmax = aux7_cfg["range_max"]
@@ -941,6 +968,14 @@ class RobotBackend:
 
             self._last_servo_cmd_time = time.time()
             self._motion_duration = 0.25
+            if enable and sid != 8 and sid in self.motor_id_to_name:
+                m_name = self.motor_id_to_name[sid]
+                t_lim = int(self.follower_config[m_name]["torque_limit"])
+                tl_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 48, 2)
+                tl_sync.addParam(sid, [t_lim & 0xFF, (t_lim >> 8) & 0xFF])
+                tl_sync.txPacket()
+                time.sleep(0.002)
+
             t_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
             t_sync.addParam(sid, [1 if enable else 0])
             res = t_sync.txPacket()

@@ -78,12 +78,11 @@
     "range_min": 172,
     "range_max": 3924,
     "safe_min": 172,
-    "safe_max": 3650,
-    "default_speed": 2400,
-    "default_acceleration": 200,
+    "safe_max": 3924,
+    "default_speed": 400,
+    "default_acceleration": 50,
     "torque_limit": 1000,
-    "snap_window_pct": 8.0,
-    "limit_tolerance_pct": 4.0
+    "limit_tolerance_pct": 1.5
   },
   "gantry_8": {
     "id": 8,
