@@ -113,9 +113,6 @@ class ListenerApp:
 
         self._selection_lock = threading.Lock()
         self.prev_btn_b = True  # Assume pressed on startup until proven released
-        self.prev_btn_a = False
-        self.prev_dpad_up = False
-        self.prev_dpad_down = False
         self.release_guarded = False  # Armed only after seeing explicit release
         self.last_trigger_time = 0.0
         self.debounce_sec = float(self.config["execution"]["btn_debounce_sec"])
@@ -197,22 +194,7 @@ class ListenerApp:
     def _process_joycon_report(self, state: dict) -> None:
         btns = state["buttons"] if "buttons" in state else {}
         btn_b = bool(btns["b"] if "b" in btns else (btns["B"] if "B" in btns else False))
-        btn_a = bool(btns["a"] if "a" in btns else (btns["A"] if "A" in btns else False))
-        dpad_up = bool(btns["dpad_up"] if "dpad_up" in btns else (btns["up"] if "up" in btns else False))
-        dpad_down = bool(btns["dpad_down"] if "dpad_down" in btns else (btns["down"] if "down" in btns else False))
         now = time.time()
-
-        if self.state == "SELECTING":
-            if btn_a and not self.prev_btn_a:
-                logger.info("🔘 Button A pressed in SELECTING state: confirming track analysis")
-                self.dispatcher.trigger_analysis(app=self)
-            elif btn_b and not self.prev_btn_b:
-                logger.info("🔘 Button B pressed in SELECTING state: cancelling selection")
-                self.dispatcher.cancel_selection(app=self)
-            elif dpad_up and not self.prev_dpad_up:
-                self.dispatcher.navigate_selection(-1, app=self)
-            elif dpad_down and not self.prev_dpad_down:
-                self.dispatcher.navigate_selection(1, app=self)
 
         # Arm trigger only after seeing an explicit release (release guard)
         if not btn_b:
@@ -227,9 +209,6 @@ class ListenerApp:
                 self.start_listen_event.set()
 
         self.prev_btn_b = btn_b
-        self.prev_btn_a = btn_a
-        self.prev_dpad_up = dpad_up
-        self.prev_dpad_down = dpad_down
 
     def _zmq_listener_loop(self) -> None:
         """Background listener draining Joy-Con ZMQ state."""
