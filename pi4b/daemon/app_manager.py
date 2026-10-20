@@ -134,8 +134,27 @@ class AppManager:
                         self.execute_universal_action("Y_CLICK")
             self.btn_prev[key] = pressed
 
-    def stop_active_app(self, send_sigint: bool = True, move_to_stand: bool = True):
-        execute_stop_app(self, send_sigint=send_sigint, move_to_stand=move_to_stand)
+    def move_to_transition_pose(self, pose_name: str, duration: Optional[float] = None) -> bool:
+        if self.backend is None:
+            return False
+        if pose_name == "disable_torque":
+            return bool(self.backend.set_arm_torque(False))
+        target_pose = self.backend.poses[pose_name]
+        move_dur = float(duration) if duration is not None else float(self.backend.transition_duration_sec)
+        return bool(self.backend.set_multi_servo_targets(target_pose, duration=move_dur))
+
+    def stop_active_app(
+        self,
+        send_sigint: bool = True,
+        move_to_transition: bool = True,
+        transition_pose: Optional[str] = None,
+    ):
+        execute_stop_app(
+            self,
+            send_sigint=send_sigint,
+            move_to_transition=move_to_transition,
+            transition_pose=transition_pose,
+        )
 
     def _get_app_start_chime(self, app_name: str) -> Optional[str]:
         cfg_path = os.path.join(self.repo_root, "pi4b", "apps", app_name, "config.json")
@@ -167,6 +186,7 @@ class AppManager:
                         "name": name,
                         "folder": entry,
                         "title": cfg["title"],
+                        "startup_pose": str(cfg["startup_pose"]),
                         "icon": cfg["icon"],
                         "description": cfg["description"],
                         "tags": cfg["tags"],
@@ -178,20 +198,23 @@ class AppManager:
         return discovered
 
     def launch_app(self, app_name: str, extra_env: Optional[dict] = None) -> bool:
-        self.stop_active_app(send_sigint=True, move_to_stand=False)
+        self.stop_active_app(send_sigint=True, move_to_transition=False)
 
         script = None
+        startup_pose = None
         target_name = app_name
         for app in self.discover_apps():
             if app_name in (app["name"], app["folder"]):
                 script = app["script"]
                 target_name = app["name"]
+                startup_pose = app["startup_pose"]
                 break
 
         if not script or not os.path.exists(script):
             logger.error(f"Cannot launch app: unknown or missing script '{script}' for app '{app_name}'")
             return False
 
+        self.move_to_transition_pose(startup_pose)
         logger.info(f"🚀 Spawning '{target_name}' from {script}...")
         try:
             env = dict(os.environ)

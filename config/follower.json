@@ -68,17 +68,30 @@
     "default_acceleration": 50,
     "min_coordinated_speed": 150,
     "max_coordinated_speed": 3400,
-    "stand_duration_sec": 1.5
+    "transition_pose": "sit",
+    "transition_duration_sec": 1.5
   },
-  "stand_pose": {
-    "1": 50.0,
-    "2": 26.0,
-    "3": 46.0,
-    "4": 70.0,
-    "5": 50.0,
-    "6": 1.0,
-    "7": 50.0,
-    "8": 50.0
+  "poses": {
+    "stand": {
+      "1": 50.0,
+      "2": 26.0,
+      "3": 46.0,
+      "4": 70.0,
+      "5": 50.0,
+      "6": 1.0,
+      "7": 50.0,
+      "8": 50.0
+    },
+    "sit": {
+      "1": 50.0,
+      "2": 4.0,
+      "3": 69.0,
+      "4": 70.0,
+      "5": 50.0,
+      "6": 0.0,
+      "7": 50.0,
+      "8": 50.0
+    }
   },
   "velocity_limits": {
     "ticks_per_sec_min": 150,

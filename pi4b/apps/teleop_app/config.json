@@ -4,6 +4,7 @@
   "description": "ZMQ leader-follower remote teleoperation control loop",
   "version": "1.0.0",
   "icon": "🎮",
+  "startup_pose": "sit",
   "tags": ["teleop", "zmq", "so101"],
   "teleop": {
     "port_zmq_cmd": 5555,

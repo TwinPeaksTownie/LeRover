@@ -3,6 +3,7 @@
   "title": "Joy-Con Driver",
   "description": "Nintendo Switch Right Joy-Con teleoperation for Overlander-4 rover and aux actuators",
   "version": "2.0.0",
+  "startup_pose": "sit",
   "icon": "🎮",
   "tags": ["teleop", "joycon", "rover", "aux"],
   "hardware": {

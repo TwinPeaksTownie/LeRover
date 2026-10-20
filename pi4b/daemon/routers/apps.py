@@ -3,7 +3,7 @@ from fastapi import APIRouter, Request, Query
 from pydantic import BaseModel
 
 from pi4b.apps.beat_bandit.app import BeatBanditApp
-from pi4b.daemon.stop_app import return_to_stand, stop_app as execute_stop_app
+from pi4b.daemon.stop_app import stop_app as execute_stop_app
 
 router = APIRouter(prefix="/apps", tags=["apps"])
 
@@ -47,7 +47,7 @@ async def start_app(req: AppStartRequest, request: Request):
 
 @router.post("/stop")
 async def stop_app(req: AppStartRequest, request: Request):
-    execute_stop_app(request.app.state.app_manager, send_sigint=True, move_to_stand=True)
+    execute_stop_app(request.app.state.app_manager, send_sigint=True, move_to_transition=True)
     return {"status": "stopped", "app": req.name}
 
 @router.get("/active")
@@ -197,9 +197,8 @@ async def start_beat_bandit_track(req: BeatBanditStartRequest, request: Request)
 @router.post("/beat_bandit/stop")
 async def stop_beat_bandit_track(request: Request):
     bb_app = get_beat_bandit_app(request)
-    backend = request.app.state.backend
     bb_app.stop_dance(release_control=True)
-    return_to_stand(backend)
+    request.app.state.app_manager.move_to_transition_pose(str(bb_app.config["startup_pose"]))
     request.app.state.app_manager.release_control("beat_bandit")
     return {"status": "ok"}
 

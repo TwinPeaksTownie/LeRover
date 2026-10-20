@@ -461,13 +461,16 @@ class BeatBanditApp(BaseApp):
             self.app_manager.release_control("beat_bandit")
 
     def stop_and_center(self, backend: RobotBackend) -> None:
-        """Stops active choreography, halts audio on Pi 4B, and returns Servos 1-8 to stand pose."""
-        self.logger.info("🛑 stop_and_center requested! Halting choreography and returning to stand...")
+        """Stops active choreography, halts audio on Pi 4B, and returns Servos 1-8 to Beat Bandit startup pose."""
+        pose_key = str(self.config["startup_pose"])
+        self.logger.info("🛑 stop_and_center requested! Halting choreography and moving to '%s'...", pose_key)
         self.stop_dance(release_control=True)
 
-        if hasattr(backend, "follower_config") and hasattr(backend, "set_multi_servo_targets"):
-            from pi4b.daemon.stop_app import return_to_stand
-            return_to_stand(backend)
+        if hasattr(self, "app_manager") and self.app_manager is not None:
+            self.app_manager.move_to_transition_pose(pose_key)
+        elif hasattr(backend, "poses") and hasattr(backend, "set_multi_servo_targets"):
+            target_pose = backend.poses[pose_key]
+            backend.set_multi_servo_targets(target_pose, duration=float(backend.transition_duration_sec))
         elif hasattr(backend, "dispatch_dance_frame"):
             follower_file = Path(__file__).resolve().parent.parent.parent.parent / "config" / "follower.json"
             if not follower_file.exists():
@@ -476,17 +479,17 @@ class BeatBanditApp(BaseApp):
                 raise FileNotFoundError(f"Fail-Fast Error: 'follower.json' not found at {follower_file}")
             with open(follower_file, "r", encoding="utf-8") as f:
                 follower_cfg = json.load(f)
-            stand_pose = follower_cfg["stand_pose"]
+            target_pose = follower_cfg["poses"][pose_key]
             home_rom = {
-                "1": float(stand_pose["1"]),
-                "2": float(stand_pose["2"]),
-                "3": float(stand_pose["3"]),
-                "4": float(stand_pose["4"]),
-                "5": float(stand_pose["5"]),
-                "6": float(stand_pose["6"]),
+                "1": float(target_pose["1"]),
+                "2": float(target_pose["2"]),
+                "3": float(target_pose["3"]),
+                "4": float(target_pose["4"]),
+                "5": float(target_pose["5"]),
+                "6": float(target_pose["6"]),
             }
-            s7_neutral_rom = float(stand_pose["7"])
-            s8_neutral_rom = float(stand_pose["8"])
+            s7_neutral_rom = float(target_pose["7"])
+            s8_neutral_rom = float(target_pose["8"])
             homing_speed = int(self.config["homing_speed"])
             backend.dispatch_dance_frame(
                 home_rom,

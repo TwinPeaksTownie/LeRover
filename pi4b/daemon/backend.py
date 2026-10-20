@@ -66,10 +66,13 @@ class RobotBackend:
         self.default_acc = int(motion_defs["default_acceleration"])
         self.min_coordinated_speed = int(motion_defs["min_coordinated_speed"])
         self.max_coordinated_speed = int(motion_defs["max_coordinated_speed"])
-        self.stand_duration_sec = float(motion_defs["stand_duration_sec"])
-        self.stand_pose: Dict[int, float] = {
-            int(k): float(v) for k, v in self.follower_config["stand_pose"].items()
+        self.transition_pose_name = str(motion_defs["transition_pose"])
+        self.transition_duration_sec = float(motion_defs["transition_duration_sec"])
+        self.poses: Dict[str, Dict[int, float]] = {
+            str(pose_key): {int(k): float(v) for k, v in pose_dict.items()}
+            for pose_key, pose_dict in self.follower_config["poses"].items()
         }
+        _ = self.poses[self.transition_pose_name]
 
         # Hardware ports
         self.servo_serial_port = self.net_config["hardware"]["serial_port"]

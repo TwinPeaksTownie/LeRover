@@ -4,6 +4,7 @@
   "description": "Offline Hotword Detection & Voice Execution Listener",
   "version": "1.0.0",
   "icon": "👂",
+  "startup_pose": "stand",
   "tags": ["voice", "hotword", "kws", "listener", "offline"],
   "watchdog": {
     "retry_backoff_sec": 1.0,

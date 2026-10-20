@@ -6,18 +6,13 @@ from typing import Optional
 logger = logging.getLogger("daemon.stop_app")
 
 
-def return_to_stand(backend, duration: Optional[float] = None) -> bool:
-    """Commands Servos 1-8 to the canonical stand posture from follower.json and holds Register 40 torque."""
-    if backend is None:
-        return False
-
-    stand_pose = backend.stand_pose
-    move_dur = float(duration) if duration is not None else float(backend.stand_duration_sec)
-    return bool(backend.set_multi_servo_targets(stand_pose, duration=move_dur))
-
-
-def stop_app(app_manager, send_sigint: bool = True, move_to_stand: bool = True) -> None:
-    """Cleanly stops the active application process, zeroes the drivetrain, and optionally returns to stand."""
+def stop_app(
+    app_manager,
+    send_sigint: bool = True,
+    move_to_transition: bool = True,
+    transition_pose: Optional[str] = None,
+) -> None:
+    """Cleanly stops the active application process, zeroes the drivetrain, and optionally moves to transition pose."""
     if app_manager is None:
         return
 
@@ -68,8 +63,9 @@ def stop_app(app_manager, send_sigint: bool = True, move_to_stand: bool = True) 
         except Exception as e:
             logger.debug("Failed damping drive on app stop: %s", e)
 
-        if move_to_stand and (app_name is not None or proc is not None or bb_was_active):
+        if move_to_transition and (app_name is not None or proc is not None or bb_was_active):
+            pose_key = transition_pose if transition_pose is not None else backend.transition_pose_name
             try:
-                return_to_stand(backend)
+                app_manager.move_to_transition_pose(pose_key)
             except Exception as e:
-                logger.error("Failed returning to stand pose on app stop: %s", e)
+                logger.error("Failed moving to transition pose '%s' on app stop: %s", pose_key, e)

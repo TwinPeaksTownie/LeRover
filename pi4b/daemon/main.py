@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 
 from .backend import RobotBackend
 from .app_manager import AppManager
-from .stop_app import return_to_stand, stop_app
+from .stop_app import stop_app
 from .routers import motors, apps, system, media
 
 import asyncio
@@ -50,19 +50,19 @@ async def startup_event():
     
     app.state.backend.start()
 
-    def _startup_stand_worker(backend: RobotBackend) -> None:
+    def _startup_pose_worker(backend: RobotBackend) -> None:
         deadline = time.time() + 10.0
         while time.time() < deadline and not backend._stop_event.is_set():
             if backend.servo_hardware_active and all(backend.servos[sid]["raw"] is not None for sid in range(1, 8)):
-                return_to_stand(backend)
+                app.state.app_manager.move_to_transition_pose(backend.transition_pose_name)
                 break
             time.sleep(0.1)
 
     threading.Thread(
-        target=_startup_stand_worker,
+        target=_startup_pose_worker,
         args=(app.state.backend,),
         daemon=True,
-        name="StartupStandWorker"
+        name="StartupPoseWorker"
     ).start()
 
     try:
@@ -88,7 +88,7 @@ async def startup_event():
 async def shutdown_event():
     print("SHUTTING DOWN HARDWARE")
     if hasattr(app.state, "app_manager"):
-        stop_app(app.state.app_manager, send_sigint=True, move_to_stand=False)
+        stop_app(app.state.app_manager, send_sigint=True, move_to_transition=False)
     if hasattr(app.state, "backend"):
         app.state.backend.stop()
 
