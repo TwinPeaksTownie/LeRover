@@ -313,9 +313,8 @@ export function toggleBeatBanditApp() {
                 api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
             });
     } else {
-        if (isBeatBanditDancing) {
-            stopBeatBanditDance();
-        }
+        setTimelineIsPlaying(false);
+        setIsBeatBanditDancing(false);
         api.sendAppStop('beat_bandit_app')
             .then(r => r.json())
             .then(() => {

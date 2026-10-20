@@ -113,7 +113,8 @@ export {
 let previousListenerState = 'IDLE';
 let lastHandledAnalysisTimestamp = 0.0;
 let lastPollStartTime = 0;
-let lastMotorCmdTime = 0;
+let lastCommandedGantryPos = null;
+let lastCommandedGantryTime = 0;
 
 // ==========================================
 // Dynamic App View Loader
@@ -147,7 +148,6 @@ export async function loadAppViews() {
 // ==========================================
 
 export function rotatePedestal(direction) {
-    lastMotorCmdTime = Date.now();
     const dirStr = direction === 'left' ? 'LEFT' : 'RIGHT';
     const displayEl = document.getElementById('sliderValDisplay');
     const drawerDisplayEl = document.getElementById('drawerSliderValDisplay');
@@ -185,7 +185,8 @@ export function rotatePedestal(direction) {
 }
 
 export function sendSliderMove(targetVal) {
-    lastMotorCmdTime = Date.now();
+    lastCommandedGantryPos = targetVal;
+    lastCommandedGantryTime = Date.now();
     const displayEl = document.getElementById('sliderValDisplay');
     const drawerDisplayEl = document.getElementById('drawerSliderValDisplay');
     if (displayEl) {
@@ -218,7 +219,10 @@ export function sendSliderMove(targetVal) {
 }
 
 export function nudgeSlider(delta) {
-    let targetVal = currentVerifiedPos + delta;
+    const basePos = (lastCommandedGantryPos !== null && (Date.now() - lastCommandedGantryTime < 1500))
+        ? lastCommandedGantryPos
+        : currentVerifiedPos;
+    let targetVal = basePos + delta;
     targetVal = Math.max(gantryLimits.min, Math.min(gantryLimits.max, targetVal));
     sendSliderMove(targetVal);
 }
@@ -501,10 +505,6 @@ export function fetchAndRenderAppsCatalog() {
 
 export function pollTelemetry() {
     const now = Date.now();
-    if (now - lastMotorCmdTime < 450) {
-        setTimeout(pollTelemetry, 450 - (now - lastMotorCmdTime));
-        return;
-    }
     if (isPollingInProgress && (now - lastPollStartTime < 4000)) return;
     setIsPollingInProgress(true);
     lastPollStartTime = now;
@@ -600,9 +600,9 @@ export function handleAppCardClick(app) {
         toggleFollower();
     } else if (name) {
         if (app && app.is_running) {
-            api.sendAppStop(name).then(() => pollTelemetry()).catch(err => console.debug('[UI Dispatch]', err));
+            api.sendAppStop(name).catch(err => console.debug('[UI Dispatch]', err));
         } else {
-            api.sendAppStart(name).then(() => pollTelemetry()).catch(err => console.debug('[UI Dispatch]', err));
+            api.sendAppStart(name).catch(err => console.debug('[UI Dispatch]', err));
         }
     }
 }

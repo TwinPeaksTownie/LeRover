@@ -678,7 +678,9 @@ export function updateTelemetryUI(data) {
     }
     const currentApp = activeAppName;
 
-    if (currentApp && window._lastAutoNavigatedApp !== currentApp) {
+    if (!currentApp) {
+        window._lastAutoNavigatedApp = null;
+    } else if (window._lastAutoNavigatedApp !== currentApp) {
         window._lastAutoNavigatedApp = currentApp;
         if (currentApp === 'beat_bandit_app' || currentApp === 'beat_bandit') {
             switchTab('apps');

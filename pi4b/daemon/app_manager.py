@@ -8,6 +8,11 @@ import subprocess
 import zmq
 from typing import Optional
 
+try:
+    from .stop_app import stop_app as execute_stop_app
+except ImportError:
+    from pi4b.daemon.stop_app import stop_app as execute_stop_app
+
 logger = logging.getLogger("daemon.app_manager")
 
 class AppMetadata:
@@ -129,44 +134,8 @@ class AppManager:
                         self.execute_universal_action("Y_CLICK")
             self.btn_prev[key] = pressed
 
-    def stop_active_app(self, send_sigint: bool = True):
-        with self._lock:
-            proc = self.active_proc
-            app_name = self.active_app
-            self.active_app = None
-            self.active_proc = None
-
-        if proc is not None:
-            logger.info(f"🛑 Cleanly stopping active app '{app_name}' (PID {proc.pid})...")
-            try:
-                if send_sigint:
-                    import signal
-                    proc.send_signal(signal.SIGINT)
-                    try:
-                        proc.wait(timeout=2.0)
-                    except subprocess.TimeoutExpired:
-                        proc.terminate()
-                        try:
-                            proc.wait(timeout=1.0)
-                        except subprocess.TimeoutExpired:
-                            proc.kill()
-                else:
-                    proc.terminate()
-            except Exception as e:
-                logger.error(f"Error terminating app process: {e}")
-
-        if hasattr(self, "beat_bandit_app") and self.beat_bandit_app:
-            try:
-                logger.info("Stopping and centering Beat Bandit via attached app instance...")
-                self.beat_bandit_app.stop_and_center(self.backend)
-            except Exception as e:
-                logger.warning(f"Failed stopping beat_bandit_app on app stop: {e}")
-
-        if self.backend:
-            try:
-                self.backend.set_drive(0.0, 0.0)
-            except Exception as e:
-                logger.debug(f"Failed damping drive on app stop: {e}")
+    def stop_active_app(self, send_sigint: bool = True, move_to_stand: bool = True):
+        execute_stop_app(self, send_sigint=send_sigint, move_to_stand=move_to_stand)
 
     def _get_app_start_chime(self, app_name: str) -> Optional[str]:
         cfg_path = os.path.join(self.repo_root, "pi4b", "apps", app_name, "config.json")
@@ -209,7 +178,7 @@ class AppManager:
         return discovered
 
     def launch_app(self, app_name: str, extra_env: Optional[dict] = None) -> bool:
-        self.stop_active_app(send_sigint=True)
+        self.stop_active_app(send_sigint=True, move_to_stand=False)
 
         script = None
         target_name = app_name
@@ -300,8 +269,6 @@ class AppManager:
                     self.active_proc = None
                     self.active_app = None
                     return False
-                if app_name == "ui" and self.active_app == "joycon_app":
-                    return True
                 return self.active_app == app_name
 
             # In-process or ping-based apps: release lock if timeout expired
@@ -310,8 +277,6 @@ class AppManager:
                 self.active_app = None
 
             if self.active_app == app_name:
-                return True
-            if app_name == "ui" and self.active_app == "joycon_app":
                 return True
             if self.active_app is None and app_name in ("ui", "system", "manual"):
                 return True

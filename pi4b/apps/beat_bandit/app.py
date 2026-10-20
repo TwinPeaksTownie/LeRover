@@ -461,67 +461,37 @@ class BeatBanditApp(BaseApp):
             self.app_manager.release_control("beat_bandit")
 
     def stop_and_center(self, backend: RobotBackend) -> None:
-        """Stops active choreography, halts audio on Pi 4B, and dynamically homes Servos 1-8."""
-        self.logger.info("🛑 stop_and_center requested! Halting choreography and centering actuators...")
+        """Stops active choreography, halts audio on Pi 4B, and returns Servos 1-8 to stand pose."""
+        self.logger.info("🛑 stop_and_center requested! Halting choreography and returning to stand...")
         self.stop_dance(release_control=True)
 
-        # Dynamic Calibration: Servos 1-6 loaded from presets_dance.json["stand"]
-        poses = load_dance_presets()
-        if "stand" not in poses:
-            raise KeyError("Fail-Fast Error: Missing required 'stand' preset in presets_dance.json")
-        stand = poses["stand"]
-        for motor_key in ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]:
-            if motor_key not in stand:
-                raise KeyError(f"Fail-Fast Error: Motor '{motor_key}' missing in 'stand' preset")
-        home_rom = {
-            "shoulder_pan": float(stand["shoulder_pan"]),
-            "shoulder_lift": float(stand["shoulder_lift"]),
-            "elbow_flex": float(stand["elbow_flex"]),
-            "wrist_flex": float(stand["wrist_flex"]),
-            "wrist_roll": float(stand["wrist_roll"]),
-            "gripper": max(1.0, float(stand["gripper"])),
-        }
-
-        # Dynamic Calibration: Servos 7 and 8 computed from canonical follower.json bounds
-        follower_file = Path(__file__).resolve().parent.parent.parent.parent / "config" / "follower.json"
-        if not follower_file.exists():
-            follower_file = Path(__file__).resolve().parent.parent.parent / "config" / "follower.json"
-        if not follower_file.exists():
-            raise FileNotFoundError(f"Fail-Fast Error: 'follower.json' not found at {follower_file}")
-        with open(follower_file, "r", encoding="utf-8") as f:
-            follower_cfg = json.load(f)
-
-        if "aux_7" not in follower_cfg or "range_min" not in follower_cfg["aux_7"] or "range_max" not in follower_cfg["aux_7"]:
-            raise KeyError("Fail-Fast Error: Servo 7 calibration parameters missing in follower.json")
-        min_7 = float(follower_cfg["aux_7"]["range_min"])
-        max_7 = float(follower_cfg["aux_7"]["range_max"])
-        center_7 = (min_7 + max_7) / 2.0
-        if max_7 <= min_7:
-            raise ValueError(f"Fail-Fast Error: Invalid Servo 7 calibration bounds: min={min_7}, max={max_7}")
-        s7_neutral_rom = round(((center_7 - min_7) / (max_7 - min_7)) * 100.0, 2)
-
-        if "gantry_8" not in follower_cfg or "range_min" not in follower_cfg["gantry_8"] or "range_max" not in follower_cfg["gantry_8"]:
-            raise KeyError("Fail-Fast Error: Servo 8 calibration parameters missing in follower.json")
-        min_8 = float(follower_cfg["gantry_8"]["range_min"])
-        max_8 = float(follower_cfg["gantry_8"]["range_max"])
-        center_8 = (min_8 + max_8) / 2.0
-        if max_8 <= min_8:
-            raise ValueError(f"Fail-Fast Error: Invalid Servo 8 calibration bounds: min={min_8}, max={max_8}")
-        s8_neutral_rom = round(((center_8 - min_8) / (max_8 - min_8)) * 100.0, 2)
-
-        if "homing_speed" not in self.config:
-            raise KeyError("Fail-Fast Error: Missing required 'homing_speed' in config.json")
-        homing_speed = int(self.config["homing_speed"])
-
-        if hasattr(backend, "dispatch_dance_frame"):
-            s8_goal_val: Optional[float] = s8_neutral_rom
-            if hasattr(backend, "is_gantry_moving") and backend.is_gantry_moving():
-                # Player cleanup already initiated homing or a step move is finishing
-                s8_goal_val = None
+        if hasattr(backend, "follower_config") and hasattr(backend, "set_multi_servo_targets"):
+            from pi4b.daemon.stop_app import return_to_stand
+            return_to_stand(backend)
+        elif hasattr(backend, "dispatch_dance_frame"):
+            follower_file = Path(__file__).resolve().parent.parent.parent.parent / "config" / "follower.json"
+            if not follower_file.exists():
+                follower_file = Path(__file__).resolve().parent.parent.parent / "config" / "follower.json"
+            if not follower_file.exists():
+                raise FileNotFoundError(f"Fail-Fast Error: 'follower.json' not found at {follower_file}")
+            with open(follower_file, "r", encoding="utf-8") as f:
+                follower_cfg = json.load(f)
+            stand_pose = follower_cfg["stand_pose"]
+            home_rom = {
+                "1": float(stand_pose["1"]),
+                "2": float(stand_pose["2"]),
+                "3": float(stand_pose["3"]),
+                "4": float(stand_pose["4"]),
+                "5": float(stand_pose["5"]),
+                "6": float(stand_pose["6"]),
+            }
+            s7_neutral_rom = float(stand_pose["7"])
+            s8_neutral_rom = float(stand_pose["8"])
+            homing_speed = int(self.config["homing_speed"])
             backend.dispatch_dance_frame(
                 home_rom,
                 s7_rom=s7_neutral_rom,
-                s8_goal=s8_goal_val,
+                s8_goal=s8_neutral_rom,
                 s8_is_rom=True,
                 s8_speed=homing_speed,
             )
@@ -728,7 +698,7 @@ if __name__ == "__main__":
     import urllib.request
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s [%(name)s]: %(message)s")
 
-    autoplay_track = os.environ.get("AUTOPLAY_TRACK_ID")
+    autoplay_track = os.environ["AUTOPLAY_TRACK_ID"] if "AUTOPLAY_TRACK_ID" in os.environ else None
     if autoplay_track:
         logging.info(f"Triggering auto-play for track '{autoplay_track}' via daemon API...")
         try:
@@ -748,16 +718,6 @@ if __name__ == "__main__":
     while not stop_evt.is_set():
         time.sleep(0.5)
 
-    logging.info("Beat Bandit received exit signal. Dispatching stop_and_center to daemon API...")
-    try:
-        req = urllib.request.Request(
-            "http://127.0.0.1:8085/api/apps/beat_bandit/stop",
-            data=b"{}",
-            headers={"Content-Type": "application/json"}
-        )
-        with urllib.request.urlopen(req, timeout=3.0) as resp:
-            logging.info(f"Beat Bandit cleanly stopped via daemon API on signal: {resp.status}")
-    except Exception as e:
-        logging.warning(f"Failed to dispatch stop to daemon API on signal: {e}")
+    logging.info("Beat Bandit subprocess exiting cleanly on signal.")
 
 

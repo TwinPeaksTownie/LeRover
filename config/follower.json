@@ -5,11 +5,7 @@
     "homing_offset": -33,
     "range_min": 743,
     "range_max": 3458,
-    "safe_min": 743,
-    "safe_max": 3458,
-    "default_speed": 400,
-    "default_acceleration": 50,
-    "torque_limit": 1000
+    "default_speed": 400
   },
   "shoulder_lift": {
     "id": 2,
@@ -17,11 +13,7 @@
     "homing_offset": -36,
     "range_min": 915,
     "range_max": 3273,
-    "safe_min": 915,
-    "safe_max": 3273,
-    "default_speed": 400,
-    "default_acceleration": 50,
-    "torque_limit": 1000
+    "default_speed": 400
   },
   "elbow_flex": {
     "id": 3,
@@ -29,11 +21,7 @@
     "homing_offset": 667,
     "range_min": 154,
     "range_max": 2334,
-    "safe_min": 154,
-    "safe_max": 2334,
-    "default_speed": 400,
-    "default_acceleration": 50,
-    "torque_limit": 1000
+    "default_speed": 400
   },
   "wrist_flex": {
     "id": 4,
@@ -41,11 +29,7 @@
     "homing_offset": -69,
     "range_min": 805,
     "range_max": 3142,
-    "safe_min": 805,
-    "safe_max": 3142,
-    "default_speed": 400,
-    "default_acceleration": 50,
-    "torque_limit": 1000
+    "default_speed": 400
   },
   "wrist_roll": {
     "id": 5,
@@ -53,11 +37,7 @@
     "homing_offset": 81,
     "range_min": 66,
     "range_max": 3894,
-    "safe_min": 66,
-    "safe_max": 3894,
-    "default_speed": 400,
-    "default_acceleration": 50,
-    "torque_limit": 1000
+    "default_speed": 400
   },
   "gripper": {
     "id": 6,
@@ -65,11 +45,7 @@
     "homing_offset": 63,
     "range_min": 1456,
     "range_max": 2901,
-    "safe_min": 1456,
-    "safe_max": 2901,
-    "default_speed": 400,
-    "default_acceleration": 0,
-    "torque_limit": 1000
+    "default_speed": 400
   },
   "aux_7": {
     "id": 7,
@@ -77,12 +53,7 @@
     "homing_offset": 0,
     "range_min": 172,
     "range_max": 3924,
-    "safe_min": 172,
-    "safe_max": 3924,
-    "default_speed": 2400,
-    "default_acceleration": 200,
-    "torque_limit": 1000,
-    "limit_tolerance_pct": 7.0
+    "default_speed": 400
   },
   "gantry_8": {
     "id": 8,
@@ -90,22 +61,24 @@
     "homing_offset": 0,
     "range_min": 150,
     "range_max": 4700,
-    "safe_min": 150,
-    "safe_max": 4700,
-    "default_speed": 400,
-    "default_acceleration": 50,
-    "torque_limit": 1000
+    "default_speed": 400
   },
   "motion_defaults": {
     "default_speed": 2400,
     "default_acceleration": 50,
     "min_coordinated_speed": 150,
     "max_coordinated_speed": 3400,
-    "torque_limit": 1000,
-    "default_motion_duration_sec": 0.35,
-    "min_motion_duration_sec": 0.25,
-    "motion_ramp_pad_sec": 0.20,
-    "max_consecutive_read_failures": 3
+    "stand_duration_sec": 1.5
+  },
+  "stand_pose": {
+    "1": 50.0,
+    "2": 26.0,
+    "3": 46.0,
+    "4": 70.0,
+    "5": 50.0,
+    "6": 1.0,
+    "7": 50.0,
+    "8": 50.0
   },
   "velocity_limits": {
     "ticks_per_sec_min": 150,

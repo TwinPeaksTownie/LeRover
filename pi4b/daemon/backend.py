@@ -66,11 +66,10 @@ class RobotBackend:
         self.default_acc = int(motion_defs["default_acceleration"])
         self.min_coordinated_speed = int(motion_defs["min_coordinated_speed"])
         self.max_coordinated_speed = int(motion_defs["max_coordinated_speed"])
-        self.default_torque_limit = int(motion_defs["torque_limit"])
-        self.default_motion_duration = float(motion_defs["default_motion_duration_sec"])
-        self.min_motion_duration = float(motion_defs["min_motion_duration_sec"])
-        self.motion_ramp_pad = float(motion_defs["motion_ramp_pad_sec"])
-        self.max_servo_read_failures = int(motion_defs["max_consecutive_read_failures"])
+        self.stand_duration_sec = float(motion_defs["stand_duration_sec"])
+        self.stand_pose: Dict[int, float] = {
+            int(k): float(v) for k, v in self.follower_config["stand_pose"].items()
+        }
 
         # Hardware ports
         self.servo_serial_port = self.net_config["hardware"]["serial_port"]
@@ -141,13 +140,11 @@ class RobotBackend:
             i: {
                 "id": i,
                 "normalized": None,
-                "target_norm": None,
                 "raw": self._gantry_pos if i == 8 else None,
                 "pos": self._gantry_pos if i == 8 else None,
                 "torque": False,
                 "voltage": None,
-                "connected": False,
-                "_fail_count": 0
+                "connected": False
             } for i in range(1, 9)
         }
         self.bus_voltage: Optional[float] = None
@@ -248,7 +245,6 @@ class RobotBackend:
             self.servos[8]["raw"] = clamped
             self.servos[8]["pos"] = clamped
             self.servos[8]["normalized"] = norm
-            self.servos[8]["target_norm"] = norm
             self.servos[8]["connected"] = True
             self._save_gantry_state(clamped)
             logger.info("Synchronized Gantry dead-reckoning baseline: %d ticks (%.1f%%)", clamped, norm)
@@ -289,10 +285,8 @@ class RobotBackend:
             try:
                 with self._lock:
                     if self.packet_handler:
-                        t_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
                         for sid in range(1, 9):
-                            t_sync.addParam(sid, [0])
-                        t_sync.txPacket()
+                            self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 0)
                     self.port_handler.closePort()
             except Exception as e:
                 logger.debug("Servo stop error: %s", e)
@@ -493,13 +487,6 @@ class RobotBackend:
             if not self.servo_hardware_active:
                 try:
                     self.port_handler, self.packet_handler = self._make_bus()
-                    with self._lock:
-                        tl_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 48, 2)
-                        for sid in range(1, 9):
-                            m_name = self.motor_id_to_name[sid]
-                            t_lim = int(self.follower_config[m_name]["torque_limit"])
-                            tl_sync.addParam(sid, [t_lim & 0xFF, (t_lim >> 8) & 0xFF])
-                        tl_sync.txPacket()
                     self.servo_hardware_active = True
                     logger.info("Servo bus connected on %s at %d baud", self.servo_serial_port, self.servo_baudrate)
                 except Exception as e:
@@ -507,11 +494,9 @@ class RobotBackend:
                     with self._lock:
                         for s in self.servos.values():
                             s["connected"] = False
-                            s["torque"] = False
                             s["voltage"] = None
                             s["raw"] = None
                             s["normalized"] = None
-                        self._torque_asserted = False
                         self.bus_voltage = None
                     time.sleep(2.0)
                 if not self.servo_hardware_active:
@@ -532,9 +517,6 @@ class RobotBackend:
                         break
                     with self._lock:
                         if not self.port_handler or not self.packet_handler:
-                            break
-                        # Re-check inside lock in case set_servo_target ran while _servo_loop waited for self._lock
-                        if (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving():
                             break
                         # Read 7 bytes starting at reg 56 (56-57 pos, 58-59 spd, 60-61 load, 62 voltage)
                         data, res, err = self.packet_handler.readTxRx(self.port_handler, sid, 56, 7)
@@ -563,7 +545,6 @@ class RobotBackend:
                                 self.servos[8]["normalized"] = norm_val
                                 self.servos[8]["voltage"] = v_val
                                 self.servos[8]["connected"] = True
-                                self.servos[8]["_fail_count"] = 0
                         else:
                             with self._lock:
                                 self.servos[sid]["raw"] = raw_ticks
@@ -571,7 +552,6 @@ class RobotBackend:
                                 self.servos[sid]["normalized"] = norm_val
                                 self.servos[sid]["voltage"] = v_val
                                 self.servos[sid]["connected"] = True
-                                self.servos[sid]["_fail_count"] = 0
                     elif res == 0 and len(data) >= 2:
                         raw_ticks = data[0] | (data[1] << 8)
                         norm_val = None
@@ -592,21 +572,15 @@ class RobotBackend:
                                 self.servos[8]["pos"] = cur_gantry
                                 self.servos[8]["normalized"] = norm_val
                                 self.servos[8]["connected"] = True
-                                self.servos[8]["_fail_count"] = 0
                         else:
                             with self._lock:
                                 self.servos[sid]["raw"] = raw_ticks
                                 self.servos[sid]["pos"] = raw_ticks
                                 self.servos[sid]["normalized"] = norm_val
                                 self.servos[sid]["connected"] = True
-                                self.servos[sid]["_fail_count"] = 0
                     else:
                         with self._lock:
-                            fails = self.servos[sid]["_fail_count"] + 1
-                            self.servos[sid]["_fail_count"] = fails
-                            if fails >= self.max_servo_read_failures:
-                                self.servos[sid]["connected"] = False
-                                self.servos[sid]["torque"] = False
+                            self.servos[sid]["connected"] = False
 
                 with self._lock:
                     if volt_samples:
@@ -624,11 +598,9 @@ class RobotBackend:
                     self.port_handler = None
                     self.packet_handler = None
                     self.servo_hardware_active = False
-                    self._torque_asserted = False
                     self.bus_voltage = None
                     for s in self.servos.values():
                         s["connected"] = False
-                        s["torque"] = False
 
             time.sleep(0.25)
 
@@ -661,26 +633,27 @@ class RobotBackend:
 
         with self._lock:
             self._last_servo_cmd_time = time.time()
-            self._motion_duration = float(duration) if duration and duration > 0.05 else self.default_motion_duration
+            self._motion_duration = float(duration) if duration and duration > 0.05 else 0.25
             try:
-                self.port_handler.clearPort()
-                if not self._torque_asserted:
-                    tl_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 48, 2)
-                    t_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
+                # 1. Ensure torque is asserted once for Servos 1-7 via broadcast GroupSyncWrite (no status return collision)
+                needs_torque = (not self._torque_asserted) or any(
+                    not self.servos[int(sid_k)]["torque"]
+                    for sid_k in targets.keys()
+                    if int(sid_k) != 8 and int(sid_k) in self.servos
+                )
+                if needs_torque:
+                    torque_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
                     for sid_k in targets.keys():
-                        sid_i = int(sid_k)
-                        if sid_i != 8 and sid_i in self.motor_id_to_name:
-                            m_name = self.motor_id_to_name[sid_i]
-                            t_lim = int(self.follower_config[m_name]["torque_limit"])
-                            tl_sync.addParam(sid_i, [t_lim & 0xFF, (t_lim >> 8) & 0xFF])
-                            t_sync.addParam(sid_i, [1])
-                    tl_sync.txPacket()
-                    time.sleep(0.002)
-                    t_sync.txPacket()
+                        sid = int(sid_k)
+                        if sid == 8:
+                            continue
+                        torque_sync.addParam(sid, [1])
+                        self.servos[sid]["torque"] = True
+                    torque_sync.txPacket()
                     self._torque_asserted = True
                     time.sleep(0.002)
 
-                # Build single sync write packet (start address 41 [SMS_STS_ACC], length 7).
+                # 2. Build single sync write packet (start address 41 [SMS_STS_ACC], length 7)
                 sync_write = GroupSyncWrite(self.port_handler, self.packet_handler, 41, 7)
                 if acc is not None:
                     acc_val = int(acc)
@@ -699,13 +672,10 @@ class RobotBackend:
                     name = self.motor_id_to_name[sid]
                     if name not in self.follower_config:
                         continue
-                    motor_cfg = self.follower_config[name]
-                    rmin = motor_cfg["range_min"]
-                    rmax = motor_cfg["range_max"]
+                    rmin = self.follower_config[name]["range_min"]
+                    rmax = self.follower_config[name]["range_max"]
                     raw_tgt = int(rmin + (norm_val / 100.0) * (rmax - rmin))
-                    cmin = int(motor_cfg["safe_min"])
-                    cmax = int(motor_cfg["safe_max"])
-                    raw_tgt = max(cmin, min(cmax, raw_tgt))
+                    raw_tgt = max(min(rmin, rmax), min(max(rmin, rmax), raw_tgt))
 
                     # Calculate coordinated velocity so all joints finish motion simultaneously
                     cur_raw = self.servos[sid]["raw"]
@@ -734,11 +704,10 @@ class RobotBackend:
                         servo_speed & 0xFF, (servo_speed >> 8) & 0xFF
                     ]
                     sync_write.addParam(sid, param_data)
-                    self.servos[sid]["torque"] = True
-                    self.servos[sid]["target_norm"] = float(norm_val)
+                    self.servos[sid]["normalized"] = norm_val
+                    self.servos[sid]["raw"] = raw_tgt
 
                 res = sync_write.txPacket()
-                self._torque_asserted = True
                 if s8_target_norm is not None:
                     time.sleep(0.002)
                     self.set_servo_target(8, s8_target_norm, speed=speed)
@@ -758,13 +727,11 @@ class RobotBackend:
         if name not in self.follower_config:
             return False
 
-        motor_cfg = self.follower_config[name]
-        rmin = motor_cfg["range_min"]
-        rmax = motor_cfg["range_max"]
+        rmin = self.follower_config[name]["range_min"]
+        rmax = self.follower_config[name]["range_max"]
         raw_target = int(rmin + (norm_target / 100.0) * (rmax - rmin))
-        cmin = int(motor_cfg["safe_min"])
-        cmax = int(motor_cfg["safe_max"])
-        raw_target = max(cmin, min(cmax, raw_target))
+        raw_target = max(min(rmin, rmax), min(max(rmin, rmax), raw_target))
+        motor_cfg = self.follower_config[name]
         if speed is not None and speed > 0:
             target_speed = int(speed)
         elif sid == 6:
@@ -775,7 +742,6 @@ class RobotBackend:
         try:
             with self._lock:
                 self._last_servo_cmd_time = time.time()
-                self.port_handler.clearPort()
 
                 if sid == 8:
                     # Motor 8 is Feetech Mode 3 (multiturn relative step mode).
@@ -795,7 +761,6 @@ class RobotBackend:
                     if abs(delta) <= 2 and not self.is_gantry_moving():
                         norm_cur = round(max(0.0, min(100.0, (cur_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
                         self.servos[8]["normalized"] = norm_cur
-                        self.servos[8]["target_norm"] = norm_cur
                         self.servos[8]["raw"] = cur_pos
                         self.servos[8]["pos"] = cur_pos
                         return True
@@ -839,7 +804,6 @@ class RobotBackend:
                     norm_cur = round(max(0.0, min(100.0, (cur_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
                     self.servos[8]["torque"] = True
                     self.servos[8]["normalized"] = norm_cur
-                    self.servos[8]["target_norm"] = float(norm_target)
                     self.servos[8]["raw"] = cur_pos
                     self.servos[8]["pos"] = cur_pos
                     self._save_gantry_state(self._gantry_motion_target_pos)
@@ -848,30 +812,14 @@ class RobotBackend:
                         cur_pos, self._gantry_motion_target_pos, delta, step_speed, abs(delta) / float(step_speed)
                     )
                 else:
-                    cur_raw = self.servos[sid]["raw"]
-                    if cur_raw is not None:
-                        est_delta = abs(raw_target - int(cur_raw))
-                        self._motion_duration = max(
-                            self.min_motion_duration,
-                            (est_delta / float(target_speed)) + self.motion_ramp_pad
-                        )
-                    else:
-                        self._motion_duration = self.default_motion_duration
-
                     if not self.servos[sid]["torque"]:
-                        tl = int(motor_cfg["torque_limit"])
-                        tl_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 48, 2)
-                        tl_sync.addParam(sid, [tl & 0xFF, (tl >> 8) & 0xFF])
-                        tl_sync.txPacket()
-                        time.sleep(0.002)
-                        t_on = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
-                        t_on.addParam(sid, [1])
-                        t_on.txPacket()
+                        t_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
+                        t_sync.addParam(sid, [1])
+                        t_sync.txPacket()
+                        self.servos[sid]["torque"] = True
                         time.sleep(0.002)
 
-                    servo_acc = int(motor_cfg["default_acceleration"])
-
-                    # Write single atomic GroupSyncWrite(41, 7): ACC, Goal_Position, Goal_Time=0, Goal_Speed.
+                    servo_acc = int(self.default_acc) if sid != 6 else 0
                     data_write = [
                         servo_acc & 0xFF,
                         raw_target & 0xFF, (raw_target >> 8) & 0xFF,
@@ -880,25 +828,24 @@ class RobotBackend:
                     ]
                     s_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 41, 7)
                     s_sync.addParam(sid, data_write)
-                    res = s_sync.txPacket()
-                    if res != 0:
-                        logger.warning("UART GroupSyncWrite failed on Servo %d (res=%d)", sid, res)
-                        return False
-
+                    s_sync.txPacket()
                     self.servos[sid]["torque"] = True
-                    self.servos[sid]["target_norm"] = float(norm_target)
+                    self.servos[sid]["normalized"] = norm_target
+                    self.servos[sid]["raw"] = raw_target
+                    self.servos[sid]["pos"] = raw_target
             return True
         except Exception as e:
             logger.warning("Error setting servo %d target: %s", sid, e)
             return False
 
     def calc_next_s7_preset(self, curr_pct: float, direction: str) -> Tuple[float, bool]:
-        """Calculates next clean preset percentage relative to current physical hardware position.
+        """Calculates next clean preset percentage relative to current physical hardware position
+        using nearest-slot snapping and hard bumper stops.
         Returns (target_pct, at_limit).
         """
         direction = str(direction).lower()
         clamped_curr = max(0.0, min(100.0, float(curr_pct)))
-        tolerance = float(self.follower_config["aux_7"]["limit_tolerance_pct"])
+        tolerance = 1.5
 
         if direction in ("right", "cw"):
             candidates = [p for p in PEDESTAL_PRESETS if p > clamped_curr + tolerance]
@@ -925,25 +872,20 @@ class RobotBackend:
         """Calculates next preset percentage relative to live Servo 7 position and executes move.
         Returns (ok, moved, msg, target_pct, at_limit).
         """
-        aux7_cfg = self.follower_config["aux_7"]
-        limit_tol_pct = float(aux7_cfg["limit_tolerance_pct"])
         with self._lock:
             s7 = self.servos[7]
-            in_flight = (time.time() - self._last_servo_cmd_time) < self._motion_duration
-            if in_flight and s7["target_norm"] is not None:
-                curr_pct = s7["target_norm"]
-            elif s7["normalized"] is not None:
-                curr_pct = s7["normalized"]
-            elif s7["raw"] is not None:
-                rmin = aux7_cfg["range_min"]
-                rmax = aux7_cfg["range_max"]
-                curr_pct = round(max(0.0, min(100.0, (s7["raw"] - rmin) / float(rmax - rmin) * 100.0)), 2)
-            else:
-                return False, False, "Hardware Error: Servo 7 position uninitialized", 0.0, False
+            curr_pct = s7["normalized"]
+            if curr_pct is None:
+                if s7["raw"] is not None:
+                    rmin = self.follower_config["aux_7"]["range_min"]
+                    rmax = self.follower_config["aux_7"]["range_max"]
+                    curr_pct = round(max(0.0, min(100.0, (s7["raw"] - rmin) / float(rmax - rmin) * 100.0)), 2)
+                else:
+                    curr_pct = 50.0
 
         target_pct, at_limit = self.calc_next_s7_preset(curr_pct, direction)
 
-        if at_limit and abs(curr_pct - target_pct) <= limit_tol_pct:
+        if at_limit and abs(curr_pct - target_pct) <= 1.5:
             return True, False, f"Pedestal limit reached ({target_pct}%)", target_pct, True
 
         ok = self.set_servo_target(7, target_pct)
@@ -968,17 +910,7 @@ class RobotBackend:
 
             self._last_servo_cmd_time = time.time()
             self._motion_duration = 0.25
-            if enable and sid != 8 and sid in self.motor_id_to_name:
-                m_name = self.motor_id_to_name[sid]
-                t_lim = int(self.follower_config[m_name]["torque_limit"])
-                tl_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 48, 2)
-                tl_sync.addParam(sid, [t_lim & 0xFF, (t_lim >> 8) & 0xFF])
-                tl_sync.txPacket()
-                time.sleep(0.002)
-
-            t_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
-            t_sync.addParam(sid, [1 if enable else 0])
-            res = t_sync.txPacket()
+            res = self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1 if enable else 0)
             if res != 0:
                 logger.warning("Error setting servo %d torque to %s (comm code %d)", sid, enable, res)
                 return False

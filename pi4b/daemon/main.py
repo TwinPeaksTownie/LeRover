@@ -7,9 +7,12 @@ from contextlib import asynccontextmanager
 
 from .backend import RobotBackend
 from .app_manager import AppManager
+from .stop_app import return_to_stand, stop_app
 from .routers import motors, apps, system, media
 
 import asyncio
+import threading
+import time
 import urllib.request
 import json
 
@@ -46,6 +49,22 @@ async def startup_event():
     app.state.app_manager = AppManager(backend=app.state.backend)
     
     app.state.backend.start()
+
+    def _startup_stand_worker(backend: RobotBackend) -> None:
+        deadline = time.time() + 10.0
+        while time.time() < deadline and not backend._stop_event.is_set():
+            if backend.servo_hardware_active and all(backend.servos[sid]["raw"] is not None for sid in range(1, 8)):
+                return_to_stand(backend)
+                break
+            time.sleep(0.1)
+
+    threading.Thread(
+        target=_startup_stand_worker,
+        args=(app.state.backend,),
+        daemon=True,
+        name="StartupStandWorker"
+    ).start()
+
     try:
         blarg_path = media.get_audio_file("smw_blargg")
         if blarg_path:
@@ -68,6 +87,8 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     print("SHUTTING DOWN HARDWARE")
+    if hasattr(app.state, "app_manager"):
+        stop_app(app.state.app_manager, send_sigint=True, move_to_stand=False)
     if hasattr(app.state, "backend"):
         app.state.backend.stop()
 
@@ -78,8 +99,8 @@ app.include_router(system.router, prefix="/api")
 app.include_router(media.router, prefix="/api")
 
 @app.post("/api/arm/torque")
-def api_arm_torque(cmd: motors.TorqueCommand, request: Request):
-    return motors.set_torque(cmd, request)
+async def api_arm_torque(cmd: motors.TorqueCommand, request: Request):
+    return await motors.set_torque(cmd, request)
 
 if __name__ == "__main__":
     import argparse
