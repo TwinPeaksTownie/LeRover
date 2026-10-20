@@ -275,7 +275,6 @@ class ActionDispatcher:
             target_app = intent["app"]
             app.action_taken = f"Switching to {target_app}"
             logger.info("Switching to app '%s', terminating listener...", target_app)
-            self.play_chime("commit")
             if hasattr(app, "app_manager") and app.app_manager is not None:
                 def _switch_app():
                     try:
@@ -303,8 +302,6 @@ class ActionDispatcher:
         elif intent_type == "POSTURE":
             action = intent["action"]
             self.execute_posture(backend, action, app=app)
-            if action != "play_dead":
-                self.play_chime("commit")
             return True
 
         elif intent_type == "DOWNLOAD_SONG":
@@ -332,7 +329,6 @@ class ActionDispatcher:
                         app.search_results = candidates
                         app.selected_index = 0
                         app.state = "SELECTING"
-                self.play_chime("commit")
                 logger.info("Retrieved %d candidates for selection: %s",
                             len(candidates), [c["title"] for c in candidates])
             except Exception as e:
@@ -352,7 +348,6 @@ class ActionDispatcher:
                 track_title = str(bb_track["title"])
                 app.action_taken = f"Playing Beat Bandit: '{track_title}'"
                 logger.info("Found Beat Bandit track '%s' (ID: %s), transitioning...", track_title, track_id)
-                self.play_chime("commit")
                 if hasattr(app, "app_manager") and app.app_manager is not None:
                     def _on_bb_started(bb_app):
                         if hasattr(bb_app, "start_track_by_url_or_id"):
@@ -380,7 +375,6 @@ class ActionDispatcher:
                 if seq_file is not None:
                     app.action_taken = f"Playing Preset: '{title}'"
                     logger.info("Found compiled sequence '%s', launching preset_app...", seq_file)
-                    self.play_chime("commit")
                     if hasattr(app, "app_manager") and app.app_manager is not None:
                         def _launch_preset():
                             try:
@@ -421,7 +415,6 @@ class ActionDispatcher:
                                 app.search_results = candidates
                                 app.selected_index = 0
                                 app.state = "SELECTING"
-                        self.play_chime("commit")
                         logger.info("Retrieved %d candidates for '%s'", len(candidates), title)
                         return True
                     except Exception as e:
