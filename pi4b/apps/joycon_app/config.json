@@ -61,7 +61,7 @@
     "mode_switch_aux": "mode_switch_aux",
     "speed_up": "correct",
     "speed_down": "incorrect",
-    "chord_abort": "ornith_abort_recording",
+    "chord_abort": "listener_abort_recording",
     "app_exit_idle": "app_exit_idle",
     "emergency_stop": "emergency_stop",
     "runaway_stop": "emergency_stop"

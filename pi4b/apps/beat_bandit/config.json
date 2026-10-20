@@ -13,7 +13,7 @@
   "homing_speed": 500,
   "chimes": {
     "app_start": "app_start",
-    "abort": "ornith_abort_recording"
+    "abort": "listener_abort_recording"
   },
   "audio_engine": "pygame",
   "audio_driver": "pulse",

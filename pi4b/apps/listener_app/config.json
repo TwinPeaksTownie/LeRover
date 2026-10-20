@@ -52,12 +52,12 @@
     "audio_stream_connect_timeout_sec": 3.0
   },
   "chimes": {
-    "app_start": "ornith_app_start",
-    "wake": "ornith_listen_start",
-    "commit": "ornith_commit_speech",
+    "app_start": "listener_app_start",
+    "wake": "listener_listen_start",
+    "commit": "listener_commit_speech",
     "error": "incorrect",
     "lost_life": "play_dead",
-    "cancel": "ornith_abort_recording",
+    "cancel": "listener_abort_recording",
     "exit": "app_exit_idle",
     "play_dead": "play_dead"
   },

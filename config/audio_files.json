@@ -12,19 +12,19 @@
       "file": "smw_riding_yoshi.wav",
       "description": "Application successfully started up"
     },
-    "ornith_app_start": {
+    "listener_app_start": {
       "file": "smw_switch_activated.wav",
-      "description": "Ornith Voice App successfully started"
+      "description": "Voice Listener App successfully started"
     },
-    "ornith_listen_start": {
+    "listener_listen_start": {
       "file": "smw_whistle.wav",
-      "description": "Ornith Voice App begins listening turn"
+      "description": "Voice Listener App begins listening turn"
     },
-    "ornith_commit_speech": {
+    "listener_commit_speech": {
       "file": "smw_midway_gate.wav",
-      "description": "Commit speech turn to LLM"
+      "description": "Commit captured speech turn for intent parsing"
     },
-    "ornith_abort_recording": {
+    "listener_abort_recording": {
       "file": "smw_switch_timer_ending.wav",
       "description": "Abort and discard audio capture"
     },
