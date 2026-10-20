@@ -14,8 +14,13 @@ Strict Fail-Fast Schema: Zero .get(k, default) fallbacks.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
+import time
+import urllib.request
+from typing import Dict, Any, Optional, List
+
 try:
     from robot_backend import RobotBackend
 except ImportError:
@@ -53,6 +58,17 @@ logger = logging.getLogger("so101.listener_app.dispatcher")
 class ActionDispatcher:
     """Dispatches recognized voice intents to physical hardware and application manager."""
 
+    MOTOR_NAME_TO_ID = {
+        "shoulder_pan": 1,
+        "shoulder_lift": 2,
+        "elbow_flex": 3,
+        "wrist_flex": 4,
+        "wrist_roll": 5,
+        "gripper": 6,
+        "aux_7": 7,
+        "gantry_8": 8,
+    }
+
     def __init__(self, config: Dict[str, Any], play_chime_fn) -> None:
         self.config = config
         self.play_chime = play_chime_fn
@@ -67,8 +83,57 @@ class ActionDispatcher:
         self.search_results: List[Dict[str, Any]] = []
         self.last_analyzed_track: Optional[Dict[str, Any]] = None
 
-    def execute_posture(self, backend: RobotBackend, action: str, app=None) -> None:
-        """Executes calibrated arm posture movement on RobotBackend."""
+    def _post_daemon_api(self, endpoint: str, payload: Dict[str, Any], timeout: float = 2.0) -> None:
+        """Dispatches a fail-fast JSON POST request to the local daemon HTTP API."""
+        port = int(self.config["network"]["pi4b_port"])
+        url = f"http://127.0.0.1:{port}/api{endpoint}"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"Daemon API {endpoint} returned HTTP {resp.status}")
+
+    def _set_arm_torque(self, backend: Optional[RobotBackend], enable: bool) -> None:
+        """Enables or disables arm servo torque via in-process backend or daemon HTTP API."""
+        if backend is not None:
+            backend.set_arm_torque(enable=enable)
+            return
+        app_name = str(self.config["name"])
+        self._post_daemon_api("/motor/torque", {
+            "app_name": app_name,
+            "enable": bool(enable),
+        })
+
+    def _interpolate_arm_norm(
+        self,
+        backend: Optional[RobotBackend],
+        target_rom: Dict[str, Any],
+        duration: float,
+        steps: int,
+    ) -> None:
+        """Interpolates arm joints to normalized targets via in-process backend or daemon HTTP API."""
+        if backend is not None:
+            backend.interpolate_arm_norm(target_rom, duration=duration, steps=steps)
+            return
+        targets: Dict[int, float] = {}
+        for k, v in target_rom.items():
+            sid = self.MOTOR_NAME_TO_ID[k] if k in self.MOTOR_NAME_TO_ID else int(k)
+            targets[sid] = float(v)
+        app_name = str(self.config["name"])
+        acc = int(self.config["motion"]["acceleration"])
+        self._post_daemon_api("/motor/multi_servo", {
+            "app_name": app_name,
+            "targets": targets,
+            "duration": float(duration),
+            "acc": acc,
+        })
+        time.sleep(max(0.05, float(duration)))
+
+    def execute_posture(self, backend: Optional[RobotBackend], action: str, app=None) -> None:
+        """Executes calibrated arm posture movement on RobotBackend or via daemon HTTP API."""
         logger.info("Executing posture action: '%s' (duration=%.1fs, steps=%d)",
                     action, self.interp_dur, self.interp_steps)
 
@@ -79,31 +144,31 @@ class ActionDispatcher:
                 self.dance_presets = load_dance_presets()
 
         if action == "stand":
-            backend.set_arm_torque(enable=True)
+            self._set_arm_torque(backend, enable=True)
             target = self.dance_presets["stand"]["normalized"]
-            backend.interpolate_arm_norm(target, duration=self.interp_dur, steps=self.interp_steps)
+            self._interpolate_arm_norm(backend, target, duration=self.interp_dur, steps=self.interp_steps)
             if app is not None:
                 app.action_taken = "Moved to stand"
         elif action == "sit":
-            backend.set_arm_torque(enable=True)
+            self._set_arm_torque(backend, enable=True)
             sit_key = "sit" if "sit" in self.dance_presets else "squat"
             target = self.dance_presets[sit_key]["normalized"]
-            backend.interpolate_arm_norm(target, duration=self.interp_dur, steps=self.interp_steps)
+            self._interpolate_arm_norm(backend, target, duration=self.interp_dur, steps=self.interp_steps)
             if app is not None:
                 app.action_taken = "Moved to sit"
         elif action == "tiptoes":
-            backend.set_arm_torque(enable=True)
+            self._set_arm_torque(backend, enable=True)
             tiptoe_key = "tiptoe" if "tiptoe" in self.dance_presets else "tiptoes"
             target = self.dance_presets[tiptoe_key]["normalized"]
-            backend.interpolate_arm_norm(target, duration=self.interp_dur, steps=self.interp_steps)
+            self._interpolate_arm_norm(backend, target, duration=self.interp_dur, steps=self.interp_steps)
             if app is not None:
                 app.action_taken = "Moved to tiptoes"
         elif action == "play_dead":
-            backend.set_arm_torque(enable=True)
+            self._set_arm_torque(backend, enable=True)
             dead_key = str(self.config["motion"]["dead_posture"])
             target = self.dance_presets[dead_key]["normalized"]
-            backend.interpolate_arm_norm(target, duration=self.interp_dur, steps=self.interp_steps)
-            backend.set_arm_torque(enable=False)
+            self._interpolate_arm_norm(backend, target, duration=self.interp_dur, steps=self.interp_steps)
+            self._set_arm_torque(backend, enable=False)
             if app is not None:
                 app.action_taken = "Playing dead (torque relaxed)"
             self.play_chime("play_dead")
@@ -221,7 +286,6 @@ class ActionDispatcher:
             else:
                 def _switch_app_rest():
                     try:
-                        import urllib.request, json
                         port = int(self.config["network"]["pi4b_port"])
                         req = urllib.request.Request(
                             f"http://127.0.0.1:{port}/api/apps/start",
@@ -298,7 +362,6 @@ class ActionDispatcher:
                     return True
                 else:
                     try:
-                        import urllib.request, json
                         port = int(self.config["network"]["pi4b_port"])
                         req = urllib.request.Request(
                             f"http://127.0.0.1:{port}/api/apps/start",
@@ -328,7 +391,6 @@ class ActionDispatcher:
                     else:
                         def _launch_preset_rest():
                             try:
-                                import urllib.request, json
                                 port = int(self.config["network"]["pi4b_port"])
                                 req = urllib.request.Request(
                                     f"http://127.0.0.1:{port}/api/apps/start",
@@ -371,7 +433,7 @@ class ActionDispatcher:
         elif intent_type == "EXIT":
             app.action_taken = "Exiting Voice Listener"
             logger.info("Exit command received, stopping listener app...")
-            if app.caller_app and app.app_manager is not None:
+            if hasattr(app, "caller_app") and app.caller_app and hasattr(app, "app_manager") and app.app_manager is not None:
                 caller = str(app.caller_app)
                 def _return_to_caller_exit():
                     try:
