@@ -17,8 +17,6 @@ import {
     isBeatBanditAppRunning,
     isBeatBanditDancing,
     isListenerAppRunning,
-    currentOrnithState,
-    setCurrentOrnithState,
     timelineIsPlaying,
     currentConfig,
     selectedConfigKey,
@@ -163,25 +161,7 @@ export function renderButtonStates() {
     // Apps status readout
     const appsStatus = document.getElementById('appsStatus');
     if (appsStatus) {
-        if (currentOrnithState && currentOrnithState !== 'IDLE') {
-            const ost = currentOrnithState;
-            if (ost === 'LISTENING') {
-                appsStatus.innerText = '🎙️ ORNITH LISTENING...';
-                appsStatus.style.color = '#00ff66';
-            } else if (ost === 'THINKING') {
-                appsStatus.innerText = '💭 ORNITH THINKING...';
-                appsStatus.style.color = '#ffaa00';
-            } else if (ost === 'SPEAKING') {
-                appsStatus.innerText = '🔊 ORNITH SPEAKING...';
-                appsStatus.style.color = '#ff00cc';
-            } else if (ost === 'AWAITING_INPUT') {
-                appsStatus.innerText = '🎙️ TAP B TO SPEAK';
-                appsStatus.style.color = '#00e5ff';
-            } else {
-                appsStatus.innerText = `🎙️ ORNITH ${ost}`;
-                appsStatus.style.color = '#00e5ff';
-            }
-        } else if (isBeatBanditDancing) {
+        if (isBeatBanditDancing) {
             appsStatus.innerText = 'BEAT BANDIT DANCING';
             appsStatus.style.color = '#ff00cc';
         } else if (isBeatBanditAppRunning) {
@@ -700,9 +680,6 @@ export function updateTelemetryUI(data) {
     setIsFollowerRunning(currentApp === 'teleop_app');
     setIsLeaderRunning(!!((data.leader && data.leader.running) || (telemLeader && telemLeader.running)));
     setIsListenerAppRunning(currentApp === 'listener_app');
-    if (data && data.ornith_state) {
-        setCurrentOrnithState(data.ornith_state);
-    }
 
     let teleopStatusStr = 'DAEMON OFF';
     let teleopStatusColor = '#ff3344';
@@ -725,15 +702,6 @@ export function updateTelemetryUI(data) {
     } else if (currentApp === 'clack_pose_app' || currentApp === 'piranha_pose_app') {
         teleopStatusStr = 'PIRANHA POSE ACTIVE';
         teleopStatusColor = '#00e5ff';
-    } else if (currentApp === 'ornith_voice') {
-        const ost = data.ornith_state;
-        if (!ost) {
-            teleopStatusStr = 'ORNITH --';
-            teleopStatusColor = '#00e5ff';
-        } else {
-            teleopStatusStr = (ost === 'AWAITING_INPUT') ? 'TAP B TO SPEAK' : `ORNITH ${ost.toUpperCase()}`;
-            teleopStatusColor = (ost === 'LISTENING') ? '#00ff66' : (ost === 'THINKING' ? '#ffaa00' : (ost === 'SPEAKING' ? '#ff00cc' : '#00e5ff'));
-        }
     } else if (data.daemon_running || data.backend_online) {
         teleopStatusStr = 'DAEMON READY';
         teleopStatusColor = '#00e5ff';

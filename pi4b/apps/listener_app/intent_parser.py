@@ -20,23 +20,7 @@ if not CONFIG_PATH.exists():
 with open(CONFIG_PATH, "r", encoding="utf-8") as f:
     _CONFIG = json.load(f)
 
-APP_ALIAS_MAP = {
-    "teleop": "teleop_app",
-    "teleoperation": "teleop_app",
-    "joystick": "teleop_app",
-    "servo studio": "servo_studio_app",
-    "studio": "servo_studio_app",
-    "beat bandit": "beat_bandit_app",
-    "bandit": "beat_bandit_app",
-    "preset": "preset_app",
-    "joycon": "joycon_teleop_app",
-    "controller": "joycon_teleop_app",
-    "clack": "piranha_pose_app",
-    "piranha": "piranha_pose_app",
-    "ornith": "ornith_voice",
-    "voice": "ornith_voice",
-}
-
+APP_ALIAS_MAP: Dict[str, str] = _CONFIG["app_aliases"]
 POSTURE_COMMANDS: Dict[str, str] = _CONFIG["posture_aliases"]
 
 POSTURE_PATTERNS = [

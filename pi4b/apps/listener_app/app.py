@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""apps/listener_app/app.py - Lean Push-to-Talk Voice Assistant for Rover.
+"""apps/listener_app/app.py - Push-to-Talk Voice Listener for Rover.
 
 Coordinates push-to-talk voice interface:
   IDLE -> Button B Tap -> Wake Chime -> AudioStreamClient & VAD -> Vosk ASR -> Commit Chime -> ActionDispatcher
 
 Strict Fail-Fast schema compliance.
-Zero unrequested slop (no D-pad scrolling, no YouTube downloading, no candidate track selection).
 """
 
 from __future__ import annotations
@@ -63,16 +62,29 @@ def load_listener_config() -> Dict[str, Any]:
     _ = cfg["chimes"]["error"]
     _ = cfg["network"]["pi4b_port"]
     _ = cfg["network"]["vosk_websocket_port"]
+    _ = cfg["network"]["joycon_zmq_host"]
+    _ = cfg["network"]["joycon_zmq_port"]
+    _ = cfg["interlock"]["lock_priority"]
+    _ = cfg["interlock"]["lock_http_timeout_sec"]
+    _ = cfg["interlock"]["lock_refresh_interval_sec"]
+    _ = cfg["vad"]["audio_stream_connect_timeout_sec"]
+    _ = cfg["feedback"]["idle_action"]
+    _ = cfg["feedback"]["listening_action"]
+    _ = cfg["feedback"]["unrecognized_prompt"]
+    _ = cfg["app_aliases"]
     return cfg
 
 
 class ListenerApp:
-    """Standalone Push-to-Talk Voice Assistant."""
+    """Standalone Push-to-Talk Voice Listener."""
 
     def __init__(self) -> None:
         self.config = load_listener_config()
         self.api_port = int(self.config["network"]["pi4b_port"])
         self.api_base = f"http://127.0.0.1:{self.api_port}/api"
+        self.lock_priority = int(self.config["interlock"]["lock_priority"])
+        self.lock_http_timeout_sec = float(self.config["interlock"]["lock_http_timeout_sec"])
+        self.lock_refresh_interval_sec = float(self.config["interlock"]["lock_refresh_interval_sec"])
 
         # Modular Subsystems
         self.audio_client = AudioStreamClient(self.config)
@@ -83,7 +95,7 @@ class ListenerApp:
         # State
         self.state: str = "IDLE"
         self.transcript: str = str(self.config["feedback"]["idle_transcript"])
-        self.action_taken: str = "Press Button B to speak"
+        self.action_taken: str = str(self.config["feedback"]["idle_action"])
         self.error: Optional[str] = None
 
         self.running = False
@@ -92,9 +104,11 @@ class ListenerApp:
         self.abort_listen_event = threading.Event()
 
         # Joy-Con ZMQ Subscriber
+        zmq_host = str(self.config["network"]["joycon_zmq_host"])
+        zmq_port = int(self.config["network"]["joycon_zmq_port"])
         self.zmq_context = zmq.Context()
         self.sub_socket = self.zmq_context.socket(zmq.SUB)
-        self.sub_socket.connect("tcp://127.0.0.1:5556")
+        self.sub_socket.connect(f"tcp://{zmq_host}:{zmq_port}")
         self.sub_socket.setsockopt_string(zmq.SUBSCRIBE, "")
 
         self._selection_lock = threading.Lock()
@@ -161,17 +175,21 @@ class ListenerApp:
         self._post("/play_sound", {"event": event_name})
 
     def request_lock(self) -> None:
-        self._post("/apps/lock", {"app_name": APP_NAME, "priority": 10})
+        self._post(
+            "/apps/lock",
+            {"app_name": APP_NAME, "priority": self.lock_priority},
+            timeout=self.lock_http_timeout_sec,
+        )
 
     def release_lock(self) -> None:
         try:
-            payload = json.dumps({"app_name": APP_NAME, "priority": 10}).encode("utf-8")
+            payload = json.dumps({"app_name": APP_NAME, "priority": self.lock_priority}).encode("utf-8")
             req = urllib.request.Request(
                 f"{self.api_base}/apps/release",
                 data=payload,
                 headers={"Content-Type": "application/json"}
             )
-            with urllib.request.urlopen(req, timeout=0.5):
+            with urllib.request.urlopen(req, timeout=self.lock_http_timeout_sec):
                 pass
         except Exception as e:
             logger.debug("Lock release error: %s", e)
@@ -240,13 +258,17 @@ class ListenerApp:
             time.sleep(settle_delay)
 
             self.state = "LISTENING"
-            self.action_taken = "Listening for voice command..."
+            self.action_taken = str(self.config["feedback"]["listening_action"])
 
             stream_resp = None
+            stream_timeout = float(self.config["vad"]["audio_stream_connect_timeout_sec"])
             try:
-                stream_resp = self.audio_client.connect_stream(timeout_sec=3.0)
+                stream_resp = self.audio_client.connect_stream(timeout_sec=stream_timeout)
             except Exception as conn_err:
                 logger.error("Failed to connect to audio stream: %s", conn_err)
+                self.error = str(conn_err)
+
+            if stream_resp is None:
                 attempt += 1
                 continue
 
@@ -300,10 +322,11 @@ class ListenerApp:
         if not turn_success and not self.stop_event.is_set() and not self.abort_listen_event.is_set():
             logger.info("Voice turn unhandled or timed out.")
             self._play_chime("error")
-            self.action_taken = "No command recognized. Press Button B to speak"
+            self.action_taken = str(self.config["feedback"]["unrecognized_prompt"])
         elif turn_success:
             if self.state not in ("SELECTING", "SEARCHING", "ANALYZING"):
-                self.action_taken = f"{self.action_taken}. Press Button B to speak"
+                idle_prompt = str(self.config["feedback"]["idle_action"])
+                self.action_taken = f"{self.action_taken}. {idle_prompt}"
 
         if self.state not in ("SELECTING", "SEARCHING", "ANALYZING"):
             self.state = "IDLE"
@@ -332,7 +355,7 @@ class ListenerApp:
 
         while not self.stop_event.is_set():
             now = time.time()
-            if now - self.last_lock_refresh >= 1.0:
+            if now - self.last_lock_refresh >= self.lock_refresh_interval_sec:
                 self.request_lock()
                 self.last_lock_refresh = now
 

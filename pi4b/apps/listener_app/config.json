@@ -30,7 +30,10 @@
   },
   "interlock": {
     "pause_tap_detector": true,
-    "lock_timeout_sec": 12.0
+    "lock_timeout_sec": 12.0,
+    "lock_priority": 10,
+    "lock_http_timeout_sec": 0.5,
+    "lock_refresh_interval_sec": 1.0
   },
   "vad": {
     "settle_delay_sec": 0.65,
@@ -45,7 +48,8 @@
     "sustain_energy_threshold": 180,
     "min_utterance_chunks": 3,
     "pre_roll_chunks": 15,
-    "fuzzy_match_threshold": 0.55
+    "fuzzy_match_threshold": 0.55,
+    "audio_stream_connect_timeout_sec": 3.0
   },
   "chimes": {
     "app_start": "ornith_app_start",
@@ -59,7 +63,9 @@
   },
   "feedback": {
     "unmatched_action": "No action taken",
-    "idle_action": "Awaiting voice command",
+    "idle_action": "Press Button B to speak",
+    "listening_action": "Listening for voice command...",
+    "unrecognized_prompt": "No command recognized. Press Button B to speak",
     "idle_transcript": "(none)"
   },
   "motion": {
@@ -67,6 +73,20 @@
     "interpolation_steps": 16,
     "acceleration": 50,
     "dead_posture": "arch"
+  },
+  "app_aliases": {
+    "teleop": "teleop_app",
+    "teleoperation": "teleop_app",
+    "joystick": "teleop_app",
+    "beat bandit": "beat_bandit_app",
+    "bandit": "beat_bandit_app",
+    "preset": "piranha_pose_app",
+    "clack": "piranha_pose_app",
+    "piranha": "piranha_pose_app",
+    "joycon": "joycon_app",
+    "controller": "joycon_app",
+    "listener": "listener_app",
+    "voice": "listener_app"
   },
   "posture_aliases": {
     "stand up": "stand",
@@ -87,6 +107,8 @@
     "pi4b_port": 8085,
     "mac_port": 8086,
     "vosk_server_port": 8059,
-    "vosk_websocket_port": 2700
+    "vosk_websocket_port": 2700,
+    "joycon_zmq_host": "127.0.0.1",
+    "joycon_zmq_port": 5556
   }
 }

@@ -113,11 +113,11 @@ def get_beat_bandit_manifest_path() -> Optional[Path]:
 def load_fuzzy_threshold() -> float:
     """Loads fuzzy match threshold from config.json fail-fast."""
     cfg_path = Path(__file__).resolve().parent / "config.json"
-    if cfg_path.exists():
-        with open(cfg_path, "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-        return float(cfg["vad"]["fuzzy_match_threshold"])
-    return 0.55
+    if not cfg_path.exists():
+        raise FileNotFoundError(f"Missing required ListenerApp config: {cfg_path}")
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    return float(cfg["vad"]["fuzzy_match_threshold"])
 
 
 def find_beat_bandit_track(
