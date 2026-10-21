@@ -55,7 +55,8 @@
     "range_max": 3924,
     "default_speed": 400,
     "presets_pct": [0.0, 12.5, 25.0, 37.5, 50.0, 62.5, 75.0, 87.5, 100.0],
-    "limit_tolerance_pct": 1.5
+    "limit_tolerance_pct": 1.5,
+    "settling_tail_sec": 0.15
   },
   "gantry_8": {
     "id": 8,

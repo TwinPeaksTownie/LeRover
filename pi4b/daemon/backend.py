@@ -76,6 +76,7 @@ class RobotBackend:
         aux7_cfg = self.follower_config["aux_7"]
         self.pedestal_presets: List[float] = [float(p) for p in aux7_cfg["presets_pct"]]
         self.pedestal_tolerance_pct: float = float(aux7_cfg["limit_tolerance_pct"])
+        self.pedestal_settling_tail_sec: float = float(aux7_cfg["settling_tail_sec"])
 
         gantry_cfg = self.follower_config["gantry_8"]
         self.gantry_step_ticks: int = int(gantry_cfg["step_ticks"])
@@ -148,6 +149,12 @@ class RobotBackend:
         self._gantry_motion_target_pos: int = self._gantry_pos
         self._gantry_motion_speed: int = int(self.follower_config["gantry_8"]["default_speed"])
         self._gantry_motion_start_time: float = 0.0
+
+        # Pedestal State (Single-Step Lockout Tracking for Motor 7)
+        self._pedestal_motion_start_pos: int = 0
+        self._pedestal_motion_target_pos: int = 0
+        self._pedestal_motion_speed: int = int(self.follower_config["aux_7"]["default_speed"])
+        self._pedestal_motion_start_time: float = 0.0
 
         self.servos: Dict[int, Dict[str, Any]] = {
             i: {
@@ -243,6 +250,20 @@ class RobotBackend:
                 self._gantry_pos = self._gantry_motion_target_pos
                 self._gantry_motion_start_pos = self._gantry_motion_target_pos
                 self._gantry_motion_start_time = 0.0
+                return False
+            return True
+
+    def is_pedestal_moving(self) -> bool:
+        """Returns True if Pedestal Motor 7 is currently executing an active step trajectory."""
+        with self._lock:
+            if self._pedestal_motion_start_time <= 0.0 or self._pedestal_motion_start_pos == self._pedestal_motion_target_pos:
+                return False
+            dt = time.time() - self._pedestal_motion_start_time
+            total_delta = abs(self._pedestal_motion_target_pos - self._pedestal_motion_start_pos)
+            duration_sec = (total_delta / float(max(1, self._pedestal_motion_speed))) + self.pedestal_settling_tail_sec
+            if dt >= duration_sec:
+                self._pedestal_motion_start_pos = self._pedestal_motion_target_pos
+                self._pedestal_motion_start_time = 0.0
                 return False
             return True
 
@@ -525,8 +546,8 @@ class RobotBackend:
                     continue
 
             try:
-                # If active multi-servo or gantry motion is in progress, yield bus completely to trajectory stream
-                if (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving():
+                # If active multi-servo, gantry, or pedestal motion is in progress, yield bus completely to trajectory stream
+                if (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving() or self.is_pedestal_moving():
                     time.sleep(0.05)
                     continue
 
@@ -535,7 +556,7 @@ class RobotBackend:
                     if self._stop_event.is_set():
                         break
                     # If a motion command arrived mid-loop, abort reading immediately to free the bus
-                    if (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving():
+                    if (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving() or self.is_pedestal_moving():
                         break
                     with self._lock:
                         if not self.port_handler or not self.packet_handler:
@@ -854,6 +875,18 @@ class RobotBackend:
                     s_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 41, 7)
                     s_sync.addParam(sid, data_write)
                     s_sync.txPacket()
+                    if sid == 7:
+                        default_pct_7 = float(self.poses[self.transition_pose_name][7])
+                        fallback_raw_7 = int(round(rmin + (default_pct_7 / 100.0) * (rmax - rmin)))
+                        cur_raw_7 = int(self.servos[7]["raw"]) if self.servos[7]["raw"] is not None else fallback_raw_7
+                        self._pedestal_motion_start_pos = cur_raw_7
+                        self._pedestal_motion_target_pos = raw_target
+                        self._pedestal_motion_speed = target_speed
+                        self._pedestal_motion_start_time = time.time()
+                        self._motion_duration = max(
+                            self.min_step_duration_sec,
+                            (abs(raw_target - cur_raw_7) / float(max(1, target_speed))) + self.pedestal_settling_tail_sec
+                        )
                     self.servos[sid]["torque"] = True
                     self.servos[sid]["normalized"] = norm_target
                     self.servos[sid]["raw"] = raw_target
@@ -896,6 +929,7 @@ class RobotBackend:
 
     def step_pedestal_preset(self, direction: str) -> Tuple[bool, bool, str, float, bool]:
         """Calculates next preset percentage relative to live Servo 7 position and executes move.
+        Locks out consecutive steps while a pedestal move is actively executing.
         Returns (ok, moved, msg, target_pct, at_limit).
         """
         with self._lock:
@@ -908,6 +942,8 @@ class RobotBackend:
                     curr_pct = round(max(0.0, min(100.0, (s7["raw"] - rmin) / float(rmax - rmin) * 100.0)), 2)
                 else:
                     curr_pct = float(self.poses[self.transition_pose_name][7])
+            if self.is_pedestal_moving():
+                return True, False, f"Pedestal step in progress ({curr_pct}%)", curr_pct, False
 
         target_pct, at_limit = self.calc_next_s7_preset(curr_pct, direction)
 

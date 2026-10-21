@@ -140,6 +140,23 @@ def test_backend_runaway_reset_and_gantry_limits():
         assert moved is False
         assert target == rmin
         assert at_limit is True
+
+        # Pedestal step locks out overlapping steps while is_pedestal_moving() is active
+        import time
+        rmin_7 = int(backend.follower_config["aux_7"]["range_min"])
+        rmax_7 = int(backend.follower_config["aux_7"]["range_max"])
+        backend.servos[7]["normalized"] = 50.0
+        backend.servos[7]["raw"] = (rmin_7 + rmax_7) // 2
+        backend._pedestal_motion_start_pos = rmin_7
+        backend._pedestal_motion_target_pos = rmax_7
+        backend._pedestal_motion_start_time = time.time()
+        assert backend.is_pedestal_moving() is True
+        ok_p, moved_p, msg_p, target_p, at_limit_p = backend.step_pedestal_preset("right")
+        assert ok_p is True
+        assert moved_p is False
+        assert at_limit_p is False
+        backend._pedestal_motion_start_time = 0.0
+        assert backend.is_pedestal_moving() is False
     finally:
         backend.sync_gantry_position(orig_gantry_pos)
 
