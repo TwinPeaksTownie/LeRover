@@ -68,6 +68,47 @@ async def step_pedestal(cmd: PedestalStepRequest, request: Request):
         "message": msg
     }
 
+class GantryStepRequest(BaseModel):
+    direction: str
+    app_name: Optional[str] = "ui"
+
+@router.post("/gantry_step")
+async def step_gantry(cmd: GantryStepRequest, request: Request):
+    backend = request.app.state.backend
+    app_manager = request.app.state.app_manager
+    if not app_manager.has_control(cmd.app_name):
+        raise HTTPException(status_code=403, detail="App does not have control lock")
+
+    direction = cmd.direction.lower()
+    if direction == "halt":
+        ok, pos = backend.halt_gantry()
+        if not ok:
+            raise HTTPException(status_code=500, detail="Failed to halt gantry")
+        return {
+            "status": "ok",
+            "target": pos,
+            "moved": False,
+            "at_limit": False,
+            "message": f"Gantry halted at {pos} ticks"
+        }
+
+    ok, moved, msg, target_ticks, at_limit = backend.step_gantry(direction)
+    if not ok:
+        raise HTTPException(status_code=500, detail=msg)
+
+    if not moved and at_limit:
+        wav = get_audio_file("incorrect")
+        if wav:
+            play_audio(wav)
+
+    return {
+        "status": "ok",
+        "target": target_ticks,
+        "moved": moved,
+        "at_limit": at_limit,
+        "message": msg
+    }
+
 class SyncPositionRequest(BaseModel):
     id: int
     pos: int

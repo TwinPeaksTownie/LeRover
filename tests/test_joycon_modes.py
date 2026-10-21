@@ -1,59 +1,153 @@
-import pytest
-import time
-from pi4b.apps.joycon_app.joycon_driver import JoyConDriver
-from pi4b.apps.joycon_app.joycon_service import JoyConService
+import os
+import sys
 
-def test_hid_parsing_modes():
-    """Verify explicit parsing of Standard Full Mode (0x30) vs Simple HID Mode (0x3F)"""
-    # Create driver without hardware
-    driver = JoyConDriver(mock_mode=True)
-    
-    # 0x30 Standard Full Mode: Buttons are in byte 3, 4, 5
-    # Byte 3 (Right Joycon): Y=1, X=2, B=4, A=8
-    # Byte 4: R=64, ZR=128
-    standard_report = bytearray(49)
-    standard_report[0] = 0x30
-    standard_report[3] = 0x01 # Y button
-    
-    driver.process_report(standard_report)
-    assert driver.state.button_y == True
-    
-    # 0x3F Simple HID Mode: Buttons are in byte 1 and 2
-    # Simple Mode Right Joycon: A=1, X=2, B=4, Y=8
-    simple_report = bytearray(12)
-    simple_report[0] = 0x3F
-    simple_report[1] = 0x08 # Y button in simple mode
-    
-    driver.process_report(simple_report)
-    assert driver.state.button_y == True
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO_ROOT)
+sys.path.insert(0, os.path.join(REPO_ROOT, "pi4b"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "pi4b", "services", "joycon_service"))
 
-def test_time_based_debouncing():
-    """Verify a single physical press does not register as 15 sequential clicks"""
-    service = JoyConService()
-    
-    click_count = 0
-    def on_click():
-        nonlocal click_count
-        click_count += 1
-        
-    service.subscribe("BUTTON_SR_CLICK", on_click)
-    
-    # Simulate 15 rapid 60Hz polls where the button is held
-    for _ in range(15):
-        service.state.button_sr = True
-        service.process_state_transitions()
-        
-    # Should only register 1 click!
-    assert click_count == 1
-    
-    # Wait for debounce window (e.g. 0.2s)
-    time.sleep(0.25)
-    
-    # Release and press again
-    service.state.button_sr = False
-    service.process_state_transitions()
-    
-    service.state.button_sr = True
-    service.process_state_transitions()
-    
-    assert click_count == 2
+from joycon_driver import JoyConDriver, load_driver_config
+from pi4b.apps.joycon_app.app import TeleopApp
+from pi4b.daemon.backend import RobotBackend
+
+_DRIVER_CFG = load_driver_config()
+_DEFAULT_STICK_CENTER = int(_DRIVER_CFG["control"]["stick_center_default"])
+
+
+def _make_report_30(
+    stick_x: int = _DEFAULT_STICK_CENTER,
+    stick_y: int = _DEFAULT_STICK_CENTER,
+    b3: int = 0,
+    b4: int = 0
+) -> bytes:
+    raw = bytearray(49)
+    raw[0] = 0x30
+    raw[3] = b3
+    raw[4] = b4
+    raw[9] = stick_x & 0xFF
+    raw[10] = ((stick_x >> 8) & 0x0F) | ((stick_y & 0x0F) << 4)
+    raw[11] = (stick_y >> 4) & 0xFF
+    return bytes(raw)
+
+
+def test_driver_clamps_stick_to_zero_until_calibrated():
+    driver = JoyConDriver()
+    total_cal_frames = driver.warmup_frames_target + driver.auto_zero_samples
+
+    # Deflected raw stick during warmup/calibration must output 0.0 until calibration finishes
+    for _ in range(total_cal_frames - 1):
+        res = driver.parse_report_30(_make_report_30(stick_x=2400, stick_y=1900))
+        assert driver.zero_calibrated is False
+        assert res["stick"]["norm_x"] == 0.0
+        assert res["stick"]["norm_y"] == 0.0
+
+    # Final calibration sample locks center at 2400 and outputs 0.0 at that resting position
+    res = driver.parse_report_30(_make_report_30(stick_x=2400, stick_y=1900))
+    assert driver.zero_calibrated is True
+    assert driver.center_x == 2400
+    assert res["stick"]["norm_x"] == 0.0
+
+    # Deflecting right from calibrated center (2400 + 700 = 3100) outputs +0.5
+    res_deflected = driver.parse_report_30(_make_report_30(stick_x=3100, stick_y=1900))
+    assert res_deflected["stick"]["norm_x"] == 0.5
+
+
+def test_recalibration_has_no_double_offset():
+    driver = JoyConDriver()
+    app = TeleopApp()
+    posted = []
+    app._post = lambda ep, data: posted.append((ep, data))
+
+    try:
+        total_cal_frames = driver.warmup_frames_target + driver.auto_zero_samples
+        for _ in range(total_cal_frames):
+            driver.parse_report_30(_make_report_30(stick_x=2000, stick_y=2000))
+        assert driver.zero_calibrated is True
+
+        # Simulate stick drifted to 2300 and operator presses Plus (b4=0x02)
+        report_plus = driver.parse_report_30(_make_report_30(stick_x=2300, stick_y=2000, b4=0x02))
+        app.process_report(report_plus)
+
+        # Complete the 20-sample recalibration at resting position 2300
+        for _ in range(driver.auto_zero_samples):
+            rep = driver.parse_report_30(_make_report_30(stick_x=2300, stick_y=2000, b4=0x00))
+            app.process_report(rep)
+
+        assert driver.zero_calibrated is True
+        assert driver.center_x == 2300
+        assert app.current_x == 0.0
+    finally:
+        app.shutdown()
+
+
+def test_aux_mode_gantry_step_and_halt_on_release():
+    app = TeleopApp()
+    posted = []
+    app._post = lambda ep, data: posted.append((ep, data))
+    base_buttons = JoyConDriver.neutral_report()["buttons"]
+
+    try:
+        # Switch to AUX mode
+        app.on_mode_switch()
+        assert app.mode == "AUX"
+
+        # Deflect stick right -> sends /gantry_step right once per aux_lock_duration_sec
+        app.last_aux_action_time = 0.0
+        app.process_report({"stick": {"norm_x": 0.8, "norm_y": 0.0}, "buttons": dict(base_buttons)})
+        gantry_cmds = [d for ep, d in posted if ep == "/gantry_step"]
+        assert len(gantry_cmds) == 1
+        assert gantry_cmds[0]["direction"] == "right"
+
+        # Immediate next frame within aux_lock_duration_sec does not spam another step
+        app.process_report({"stick": {"norm_x": 0.8, "norm_y": 0.0}, "buttons": dict(base_buttons)})
+        gantry_cmds = [d for ep, d in posted if ep == "/gantry_step"]
+        assert len(gantry_cmds) == 1
+
+        # Releasing stick to 0.0 immediately dispatches halt
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": dict(base_buttons)})
+        gantry_cmds = [d for ep, d in posted if ep == "/gantry_step"]
+        assert len(gantry_cmds) == 2
+        assert gantry_cmds[1]["direction"] == "halt"
+    finally:
+        app.shutdown()
+
+
+def test_backend_runaway_reset_and_gantry_limits():
+    backend = RobotBackend(config_dir=os.path.join(REPO_ROOT, "config"))
+    orig_gantry_pos = backend.get_current_gantry_pos()
+    try:
+        backend.runaway_triggered = True
+        backend.drivetrain_telemetry["runaway_triggered"] = True
+
+        # Sending neutral drive command clears runaway latch
+        backend.set_drive(0.0, 0.0)
+        assert backend.runaway_triggered is False
+        assert backend.drivetrain_telemetry["runaway_triggered"] is False
+
+        # Gantry step clamps strictly to [range_min, range_max]
+        rmin = int(backend.follower_config["gantry_8"]["range_min"])
+        rmax = int(backend.follower_config["gantry_8"]["range_max"])
+
+        backend.sync_gantry_position(rmax)
+        ok, moved, msg, target, at_limit = backend.step_gantry("right")
+        assert ok is True
+        assert moved is False
+        assert target == rmax
+        assert at_limit is True
+
+        backend.sync_gantry_position(rmin)
+        ok, moved, msg, target, at_limit = backend.step_gantry("left")
+        assert ok is True
+        assert moved is False
+        assert target == rmin
+        assert at_limit is True
+    finally:
+        backend.sync_gantry_position(orig_gantry_pos)
+
+
+if __name__ == "__main__":
+    test_driver_clamps_stick_to_zero_until_calibrated()
+    test_recalibration_has_no_double_offset()
+    test_aux_mode_gantry_step_and_halt_on_release()
+    test_backend_runaway_reset_and_gantry_limits()
+    print("ALL TESTS PASSED")

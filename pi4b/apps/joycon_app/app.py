@@ -1,49 +1,60 @@
 #!/usr/bin/env python3
-import time
-import logging
-import json
-import os
-import sys
-import signal
-import threading
 import concurrent.futures
+import json
+import logging
+import os
+import signal
+import sys
+import time
 import urllib.request
 import zmq
 
 logger = logging.getLogger("joycon.app")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 
-APP_NAME = "joycon_app"
-API_BASE = "http://127.0.0.1:8085/api"
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(APP_DIR)))
+CONFIG_PATH = os.path.join(APP_DIR, "config.json")
+NETWORK_CONFIG_PATH = os.path.join(REPO_ROOT, "config", "network_config.json")
+
 
 class TeleopApp:
-    def __init__(self):
-        app_dir = os.path.dirname(os.path.abspath(__file__))
-        config_path = os.path.join(app_dir, "config.json")
-        gestures_path = os.path.join(app_dir, "gestures.json")
-        
+    def __init__(self, config_path: str = CONFIG_PATH, net_config_path: str = NETWORK_CONFIG_PATH):
+        if not os.path.exists(config_path):
+            raise FileNotFoundError(f"Missing required Joy-Con app config: {config_path}")
+        if not os.path.exists(net_config_path):
+            raise FileNotFoundError(f"Missing required network config: {net_config_path}")
+
         with open(config_path, "r", encoding="utf-8") as f:
             self.config = json.load(f)
+        with open(net_config_path, "r", encoding="utf-8") as f:
+            self.net_config = json.load(f)
 
-        self.gestures = {}
-        if os.path.exists(gestures_path):
-            with open(gestures_path, "r", encoding="utf-8") as f:
-                self.gestures = json.load(f)["gestures"]
-
+        self.app_name = str(self.config["name"])
         control_cfg = self.config["control"]
+        gesture_cfg = self.config["gestures"]
+
         self.deadzone = float(control_cfg["deadzone"])
         self.speed_step_pct = int(control_cfg["speed_step_pct"])
-        self.gantry_step = float(control_cfg["gantry_step_pct"])
-        self.gantry_min = float(control_cfg["gantry_min_pct"])
-        self.gantry_max = float(control_cfg["gantry_max_pct"])
-        self.pedestal_step = float(control_cfg["pedestal_step_pct"])
-        self.pedestal_min = float(control_cfg["pedestal_min_pct"])
-        self.pedestal_max = float(control_cfg["pedestal_max_pct"])
+        self.speed_step_cooldown_sec = float(control_cfg["speed_step_cooldown_sec"])
+        self.drive_send_interval_sec = float(control_cfg["drive_send_interval_sec"])
+        self.aux_lock_duration_sec = float(control_cfg["aux_lock_duration_sec"])
+        self.pedestal_cooldown_sec = float(control_cfg["pedestal_cooldown_sec"])
+        self.lock_refresh_sec = float(control_cfg["lock_refresh_sec"])
+        self.lock_priority = int(control_cfg["lock_priority"])
+        self.http_timeout_sec = float(control_cfg["http_timeout_sec"])
+        self.idle_sleep_sec = float(control_cfg["idle_sleep_sec"])
+        self.error_sleep_sec = float(control_cfg["error_sleep_sec"])
+        self.b_click_max_sec = float(gesture_cfg["b_click_max_sec"])
+
+        backend_ep = self.net_config["endpoints"]["master_backend"]
+        self.api_base = f"http://{backend_ep['host']}:{backend_ep['port']}/api"
+        zmq_port = int(self.net_config["ports"]["teleop_zmq_heartbeat"])
 
         # ZMQ state subscription
         self.context = zmq.Context()
         self.sub_socket = self.context.socket(zmq.SUB)
-        self.sub_socket.connect("tcp://127.0.0.1:5556")
+        self.sub_socket.connect(f"tcp://{backend_ep['host']}:{zmq_port}")
         self.sub_socket.setsockopt_string(zmq.SUBSCRIBE, "")
 
         self.mode = "ROVER"
@@ -51,12 +62,9 @@ class TeleopApp:
         self.was_active = False
         self.last_lock_time = 0.0
 
-        self.x_offset = 0.0
-        self.y_offset = 0.0
-
-        self.gantry_target = (self.gantry_min + self.gantry_max) / 2.0
-        self.pedestal_target = (self.pedestal_min + self.pedestal_max) / 2.0
         self.last_aux_action_time = 0.0
+        self.last_pedestal_step_time = 0.0
+        self.last_speed_step_time = 0.0
 
         self.current_x = 0.0
         self.current_y = 0.0
@@ -64,78 +72,95 @@ class TeleopApp:
         self.btn_zr = False
         self.prev_btn_r = False
         self.prev_btn_zr = False
-        self.last_pedestal_step_time = 0.0
-        self.pedestal_cooldown = 0.4
         self.running = False
         self.last_drive_send = 0.0
         self.neutral_sent = False
+        self.gantry_halt_sent = True
         self.b_press_time = 0.0
 
-        # Thread pool for non-blocking HTTP requests
-        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="joycon_post")
-        self.prev_buttons: dict[str, bool] = {}
+        # Single-worker FIFO thread pool guarantees strict chronological command ordering
+        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="joycon_post")
+        self.prev_buttons: dict[str, bool] = {
+            "b": False,
+            "sr": False,
+            "sl": False,
+            "recal": False,
+        }
 
-    def _post(self, endpoint: str, data: dict):
-        def _send():
-            try:
-                payload = json.dumps(data).encode("utf-8")
-                req = urllib.request.Request(
-                    f"{API_BASE}{endpoint}",
-                    data=payload,
-                    headers={"Content-Type": "application/json"}
-                )
-                with urllib.request.urlopen(req, timeout=0.5):
-                    pass
-            except Exception as e:
-                logger.debug("POST %s failed: %s", endpoint, e)
-        if hasattr(self, "executor") and self.executor:
-            self.executor.submit(_send)
+    def _post_sync(self, endpoint: str, data: dict) -> bool:
+        try:
+            payload = json.dumps(data).encode("utf-8")
+            req = urllib.request.Request(
+                f"{self.api_base}{endpoint}",
+                data=payload,
+                headers={"Content-Type": "application/json"}
+            )
+            with urllib.request.urlopen(req, timeout=self.http_timeout_sec):
+                return True
+        except Exception as e:
+            logger.debug("POST %s failed: %s", endpoint, e)
+            return False
 
-    def play_chime(self, event_name: str):
+    def _post(self, endpoint: str, data: dict) -> None:
+        if self.executor is not None:
+            self.executor.submit(self._post_sync, endpoint, data)
+
+    def play_chime(self, event_name: str) -> None:
         chimes = self.config["chimes"]
         mapped = chimes[event_name]
         self._post("/play_sound", {"event": mapped})
 
-    def request_lock(self, now: float):
+    def request_lock(self, now: float) -> None:
         self.last_lock_time = now
-        self._post("/apps/lock", {"app_name": APP_NAME, "priority": 10})
+        self._post("/apps/lock", {"app_name": self.app_name, "priority": self.lock_priority})
         self.was_active = True
 
-    def release_lock(self):
-        self._post("/apps/release", {"app_name": APP_NAME, "priority": 0})
+    def release_lock(self) -> None:
+        self._post("/apps/release", {"app_name": self.app_name, "priority": 0})
         self.was_active = False
 
-    def on_mode_switch(self):
+    def on_mode_switch(self) -> None:
         if self.mode == "ROVER":
             self.mode = "AUX"
             self.is_armed = False
+            self.neutral_sent = True
+            self.gantry_halt_sent = True
             logger.info("⚙️ [MODE SWITCH] AUX Mode (Pedestal / Gantry). Drivetrain disarmed.")
-            self._post("/motor/drive", {"app_name": APP_NAME, "x": 0.0, "y": 0.0})
+            self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
             self.play_chime("mode_switch_aux")
         else:
             self.mode = "ROVER"
             self.is_armed = True
+            self.neutral_sent = False
+            self.gantry_halt_sent = True
             logger.info("🏎️ [MODE SWITCH] ROVER Mode (Drivetrain armed).")
+            self._post("/gantry_step", {"app_name": self.app_name, "direction": "halt"})
+            self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
             self.play_chime("mode_switch_rover")
 
-    def on_speed_step(self, delta: int):
+    def on_speed_step(self, delta: int) -> None:
+        now = time.time()
+        if (now - self.last_speed_step_time) < self.speed_step_cooldown_sec:
+            return
+        self.last_speed_step_time = now
         logger.info("🚀 [SPEED STEP %d%%]", delta)
-        self._post("/motor/speed", {"app_name": APP_NAME, "delta": delta})
+        self._post("/motor/speed", {"app_name": self.app_name, "delta": delta})
         self.play_chime("speed_up" if delta > 0 else "speed_down")
 
-    def on_recalibrate(self):
-        self.x_offset = self.current_x
-        self.y_offset = self.current_y
-        logger.info("🎯 Stick recalibrated to center (X: %.3f, Y: %.3f)", self.x_offset, self.y_offset)
+    def on_recalibrate(self) -> None:
+        # Stick auto-zero is handled directly in joycon_driver.py on Plus/Minus press;
+        # reset local stick state and halt active motion while the driver collects new samples.
+        self.current_x = 0.0
+        self.current_y = 0.0
+        self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
+        if self.mode == "AUX":
+            self._post("/gantry_step", {"app_name": self.app_name, "direction": "halt"})
+            self.gantry_halt_sent = True
+        logger.info("🎯 Stick recalibration requested; zeroing local state.")
 
-    def process_drive_logic(self):
+    def process_drive_logic(self) -> None:
         now = time.time()
-        x_norm = self.current_x - self.x_offset
-        # Stick Y is intentionally disabled across all modes due to Joy-Con vertical drift
-        y_norm = 0.0
-
-        if abs(x_norm) < self.deadzone:
-            x_norm = 0.0
+        x_norm = self.current_x if abs(self.current_x) >= self.deadzone else 0.0
 
         if self.mode == "ROVER":
             # Explicit Architecture:
@@ -154,118 +179,123 @@ class TeleopApp:
 
             if is_active:
                 self.neutral_sent = False
-                if (now - self.last_drive_send) >= 0.05:
+                if (now - self.last_drive_send) >= self.drive_send_interval_sec:
                     self.last_drive_send = now
-                    self._post("/motor/drive", {"app_name": APP_NAME, "x": steering, "y": throttle})
+                    self._post("/motor/drive", {"app_name": self.app_name, "x": steering, "y": throttle})
             else:
                 if not self.neutral_sent:
-                    self._post("/motor/drive", {"app_name": APP_NAME, "x": 0.0, "y": 0.0})
+                    self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
                     self.neutral_sent = True
                     self.last_drive_send = now
         else:
             # AUX Mode:
-            # - Stick X = Gantry (servo 8) travel left/right
+            # - Stick X = Gantry (servo 8) bounded step left/right, halted immediately on release
             # - R Button Click = Pedestal (servo 7) step clockwise / right
             # - ZR Button Click = Pedestal (servo 7) step counter-clockwise / left
-            if (now - self.last_aux_action_time) > 0.08:
-                if x_norm != 0.0:
-                    self.gantry_target = max(self.gantry_min, min(self.gantry_max, self.gantry_target + (x_norm * self.gantry_step)))
-                    self._post("/motor/servo", {"app_name": APP_NAME, "servo_id": 8, "target": round(self.gantry_target, 1)})
+            if x_norm != 0.0:
+                self.gantry_halt_sent = False
+                if (now - self.last_aux_action_time) >= self.aux_lock_duration_sec:
+                    direction = "right" if x_norm > 0.0 else "left"
+                    self._post("/gantry_step", {"app_name": self.app_name, "direction": direction})
                     self.last_aux_action_time = now
+            else:
+                if not self.gantry_halt_sent:
+                    self._post("/gantry_step", {"app_name": self.app_name, "direction": "halt"})
+                    self.gantry_halt_sent = True
 
             r_click = self.btn_r and not self.prev_btn_r
             zr_click = self.btn_zr and not self.prev_btn_zr
 
             if r_click and not self.btn_zr:
-                if (now - self.last_pedestal_step_time) >= self.pedestal_cooldown:
+                if (now - self.last_pedestal_step_time) >= self.pedestal_cooldown_sec:
                     self.last_pedestal_step_time = now
-                    self._post("/pedestal_step", {"app_name": APP_NAME, "direction": "right"})
+                    self._post("/pedestal_step", {"app_name": self.app_name, "direction": "right"})
             elif zr_click and not self.btn_r:
-                if (now - self.last_pedestal_step_time) >= self.pedestal_cooldown:
+                if (now - self.last_pedestal_step_time) >= self.pedestal_cooldown_sec:
                     self.last_pedestal_step_time = now
-                    self._post("/pedestal_step", {"app_name": APP_NAME, "direction": "left"})
+                    self._post("/pedestal_step", {"app_name": self.app_name, "direction": "left"})
 
-    def process_report(self, report: dict):
+    def process_report(self, report: dict) -> None:
         now = time.time()
-        if "stick" in report:
-            stick = report["stick"]
-            self.current_x = stick["norm_x"] if "norm_x" in stick else 0.0
-            self.current_y = stick["norm_y"] if "norm_y" in stick else 0.0
+        stick = report["stick"]
+        self.current_x = float(stick["norm_x"])
+        self.current_y = float(stick["norm_y"])
 
-        if "buttons" in report:
-            btn = report["buttons"]
-            self.btn_r = bool(btn["r"] if "r" in btn else (btn["R"] if "R" in btn else False))
-            self.btn_zr = bool(btn["zr"] if "zr" in btn else (btn["ZR"] if "ZR" in btn else False))
+        btn = report["buttons"]
+        self.btn_r = bool(btn["r"])
+        self.btn_zr = bool(btn["zr"])
 
-            # Detect B release for B Click mode switch
-            b_pressed = bool(btn["b"] if "b" in btn else (btn["B"] if "B" in btn else False))
-            was_b_pressed = bool(self.prev_buttons["b"] if "b" in self.prev_buttons else (self.prev_buttons["B"] if "B" in self.prev_buttons else False))
-            if b_pressed and not was_b_pressed:
-                self.b_press_time = now
-            elif not b_pressed and was_b_pressed:
-                press_duration = now - getattr(self, "b_press_time", now)
-                if press_duration < 1.0:
-                    self.on_mode_switch()
+        # Detect B release for B Click mode switch
+        b_pressed = bool(btn["b"])
+        was_b_pressed = self.prev_buttons["b"]
+        if b_pressed and not was_b_pressed:
+            self.b_press_time = now
+        elif not b_pressed and was_b_pressed:
+            press_duration = now - self.b_press_time
+            if press_duration < self.b_click_max_sec:
+                self.on_mode_switch()
 
-            # Rising edge for other app buttons
-            for name, pressed in btn.items():
-                was_pressed = self.prev_buttons[name] if name in self.prev_buttons else False
-                if pressed and not was_pressed:
-                    if name in ("sr", "SR", "r_sr"):
-                        self.on_speed_step(self.speed_step_pct)
-                    elif name in ("sl", "SL", "r_sl"):
-                        self.on_speed_step(-self.speed_step_pct)
-                    elif name in ("minus", "MINUS", "plus", "PLUS"):
-                        self.on_recalibrate()
-                self.prev_buttons[name] = pressed
+        # Rising edge for canonical app buttons
+        sr_pressed = bool(btn["sr"])
+        sl_pressed = bool(btn["sl"])
+        recal_pressed = bool(btn["minus"] or btn["plus"])
+
+        if sr_pressed and not self.prev_buttons["sr"]:
+            self.on_speed_step(self.speed_step_pct)
+        if sl_pressed and not self.prev_buttons["sl"]:
+            self.on_speed_step(-self.speed_step_pct)
+        if recal_pressed and not self.prev_buttons["recal"]:
+            self.on_recalibrate()
+
+        self.prev_buttons["b"] = b_pressed
+        self.prev_buttons["sr"] = sr_pressed
+        self.prev_buttons["sl"] = sl_pressed
+        self.prev_buttons["recal"] = recal_pressed
 
         self.process_drive_logic()
         self.prev_btn_r = self.btn_r
         self.prev_btn_zr = self.btn_zr
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         self.running = False
         logger.info("TeleopApp shutting down. Safe stop motors & release lock.")
         try:
-            # Immediate synchronous safe stop
-            payload = json.dumps({"app_name": APP_NAME, "x": 0.0, "y": 0.0}).encode("utf-8")
-            req = urllib.request.Request(f"{API_BASE}/motor/drive", data=payload, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=0.5):
-                pass
-            payload = json.dumps({"app_name": APP_NAME, "priority": 0}).encode("utf-8")
-            req = urllib.request.Request(f"{API_BASE}/apps/release", data=payload, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=0.5):
-                pass
+            self._post_sync("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
+            self._post_sync("/gantry_step", {"app_name": self.app_name, "direction": "halt"})
+            self._post_sync("/apps/release", {"app_name": self.app_name, "priority": 0})
         except Exception as e:
             logger.debug("Shutdown safe stop error: %s", e)
         finally:
-            if hasattr(self, "executor") and self.executor:
+            if self.executor is not None:
                 self.executor.shutdown(wait=False)
+                self.executor = None
             self.sub_socket.close()
             self.context.term()
 
-    def run(self):
+    def run(self) -> None:
         self.running = True
         logger.info("JoyCon App started in ROVER mode, listening to ZMQ...")
         self.request_lock(time.time())
+        self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
         last_lock_refresh = time.time()
 
         while self.running:
             now = time.time()
-            if now - last_lock_refresh >= 1.0:
+            if now - last_lock_refresh >= self.lock_refresh_sec:
                 self.request_lock(now)
                 last_lock_refresh = now
 
             try:
                 msg = self.sub_socket.recv_json(flags=zmq.NOBLOCK)
-                if "endpoint" in msg and msg["endpoint"] == "/joycon/state":
-                    self.process_report(msg["payload"] if "payload" in msg else {})
+                if msg["endpoint"] == "/joycon/state":
+                    self.process_report(msg["payload"])
             except zmq.Again:
-                time.sleep(0.01)
+                time.sleep(self.idle_sleep_sec)
             except Exception as e:
                 if self.running:
                     logger.error("ZMQ receive error: %s", e)
-                    time.sleep(0.1)
+                    time.sleep(self.error_sleep_sec)
+
 
 if __name__ == "__main__":
     app = TeleopApp()

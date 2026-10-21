@@ -5,8 +5,6 @@ import threading
 import time
 from typing import Optional, Dict, Any, List, Tuple
 
-PEDESTAL_PRESETS: List[float] = [0.0, 12.5, 25.0, 37.5, 50.0, 62.5, 75.0, 87.5, 100.0]
-
 try:
     import serial
 except ImportError:
@@ -66,6 +64,7 @@ class RobotBackend:
         self.default_acc = int(motion_defs["default_acceleration"])
         self.min_coordinated_speed = int(motion_defs["min_coordinated_speed"])
         self.max_coordinated_speed = int(motion_defs["max_coordinated_speed"])
+        self.min_step_duration_sec = float(motion_defs["min_step_duration_sec"])
         self.transition_pose_name = str(motion_defs["transition_pose"])
         self.transition_duration_sec = float(motion_defs["transition_duration_sec"])
         self.poses: Dict[str, Dict[int, float]] = {
@@ -73,6 +72,15 @@ class RobotBackend:
             for pose_key, pose_dict in self.follower_config["poses"].items()
         }
         _ = self.poses[self.transition_pose_name]
+
+        aux7_cfg = self.follower_config["aux_7"]
+        self.pedestal_presets: List[float] = [float(p) for p in aux7_cfg["presets_pct"]]
+        self.pedestal_tolerance_pct: float = float(aux7_cfg["limit_tolerance_pct"])
+
+        gantry_cfg = self.follower_config["gantry_8"]
+        self.gantry_step_ticks: int = int(gantry_cfg["step_ticks"])
+        self.gantry_settling_tail_sec: float = float(gantry_cfg["settling_tail_sec"])
+        self.gantry_target_deadband_ticks: int = int(gantry_cfg["target_deadband_ticks"])
 
         # Hardware ports
         self.servo_serial_port = self.net_config["hardware"]["serial_port"]
@@ -86,6 +94,8 @@ class RobotBackend:
         self.max_pulse_us = int(self.rover_config["pwm"]["max_pulse_us"])
         self.max_pulse_offset = int(self.rover_config["pwm"]["max_pulse_offset"])
         self.max_speed_pct = int(self.rover_config["pwm"]["max_speed_pct"])
+        self.min_speed_pct = int(self.rover_config["control"]["min_speed_pct"])
+        self.max_speed_pct_limit = int(self.rover_config["control"]["max_speed_pct_limit"])
         self.accel_time_sec = float(self.rover_config["control"]["accel_time_sec"])
         self.decel_time_sec = float(self.rover_config["control"]["decel_time_sec"])
         self.command_timeout_sec = float(self.rover_config["control"]["command_timeout_sec"])
@@ -130,7 +140,7 @@ class RobotBackend:
         self.servo_hardware_active: bool = False
         self._torque_asserted: bool = False
         self._last_servo_cmd_time: float = 0.0
-        self._motion_duration: float = 0.25
+        self._motion_duration: float = self.min_step_duration_sec
         # Gantry State (Persistent Kinematic Dead-Reckoning for Mode 3 Motor 8)
         self.gantry_state_path = os.path.join(self.config_dir, "gantry_state.json")
         self._gantry_pos: int = self._load_gantry_state()
@@ -226,8 +236,8 @@ class RobotBackend:
                 return False
             dt = time.time() - self._gantry_motion_start_time
             total_delta = abs(self._gantry_motion_target_pos - self._gantry_motion_start_pos)
-            # Include 80ms hardware acceleration/settling tail so consecutive moves never stomp each other
-            duration_sec = (total_delta / float(max(1, self._gantry_motion_speed))) + 0.08
+            # Include configured hardware acceleration/settling tail so consecutive moves never stomp each other
+            duration_sec = (total_delta / float(max(1, self._gantry_motion_speed))) + self.gantry_settling_tail_sec
             if dt >= duration_sec:
                 self._gantry_pos = self._gantry_motion_target_pos
                 self._gantry_motion_start_pos = self._gantry_motion_target_pos
@@ -322,7 +332,7 @@ class RobotBackend:
 
     def change_speed_limit(self, delta: int) -> int:
         with self._lock:
-            self.max_speed_pct = max(10, min(100, self.max_speed_pct + delta))
+            self.max_speed_pct = max(max(10, self.min_speed_pct), min(self.max_speed_pct_limit, self.max_speed_pct + delta))
             return self.max_speed_pct
 
     def set_drive(self, x: float, y: float) -> None:
@@ -332,6 +342,8 @@ class RobotBackend:
             self._target_x = x_clamped
             self._target_y = y_clamped
             self._last_drive_update = time.time()
+            if x_clamped == 0.0 and y_clamped == 0.0 and self.runaway_triggered:
+                self.reset_runaway()
 
     def get_drivetrain_telemetry(self) -> dict:
         with self._lock:
@@ -636,7 +648,7 @@ class RobotBackend:
 
         with self._lock:
             self._last_servo_cmd_time = time.time()
-            self._motion_duration = float(duration) if duration and duration > 0.05 else 0.25
+            self._motion_duration = float(duration) if duration and duration > 0.05 else self.min_step_duration_sec
             try:
                 # 1. Ensure torque is asserted once for Servos 1-7 via broadcast GroupSyncWrite (no status return collision)
                 needs_torque = (not self._torque_asserted) or any(
@@ -749,7 +761,7 @@ class RobotBackend:
                 if sid == 8:
                     # Motor 8 is Feetech Mode 3 (multiturn relative step mode).
                     # Do NOT stomp an in-flight move that is already heading to the same target!
-                    if self.is_gantry_moving() and abs(raw_target - self._gantry_motion_target_pos) <= 5:
+                    if self.is_gantry_moving() and abs(raw_target - self._gantry_motion_target_pos) <= self.gantry_target_deadband_ticks:
                         return True
 
                     cur_pos = self._get_current_gantry_pos()
@@ -761,7 +773,7 @@ class RobotBackend:
                     elif (cur_pos + delta) > rmax:
                         delta = rmax - cur_pos
 
-                    if abs(delta) <= 2 and not self.is_gantry_moving():
+                    if abs(delta) <= self.gantry_target_deadband_ticks and not self.is_gantry_moving():
                         norm_cur = round(max(0.0, min(100.0, (cur_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
                         self.servos[8]["normalized"] = norm_cur
                         self.servos[8]["raw"] = cur_pos
@@ -802,7 +814,10 @@ class RobotBackend:
                     self._gantry_motion_speed = step_speed
                     self._gantry_motion_start_time = time.time()
                     self._gantry_pos = cur_pos
-                    self._motion_duration = max(0.25, (abs(delta) / float(step_speed)) + 0.08)
+                    self._motion_duration = max(
+                        self.min_step_duration_sec,
+                        (abs(delta) / float(step_speed)) + self.gantry_settling_tail_sec
+                    )
 
                     norm_cur = round(max(0.0, min(100.0, (cur_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
                     self.servos[8]["torque"] = True
@@ -848,24 +863,25 @@ class RobotBackend:
         """
         direction = str(direction).lower()
         clamped_curr = max(0.0, min(100.0, float(curr_pct)))
-        tolerance = 1.5
+        tolerance = self.pedestal_tolerance_pct
+        presets = self.pedestal_presets
 
         if direction in ("right", "cw"):
-            candidates = [p for p in PEDESTAL_PRESETS if p > clamped_curr + tolerance]
+            candidates = [p for p in presets if p > clamped_curr + tolerance]
             if candidates:
                 target_pct = candidates[0]
-                at_limit = (target_pct >= PEDESTAL_PRESETS[-1])
+                at_limit = (target_pct >= presets[-1])
             else:
-                target_pct = PEDESTAL_PRESETS[-1]
+                target_pct = presets[-1]
                 at_limit = True
             return target_pct, at_limit
         elif direction in ("left", "ccw"):
-            candidates = [p for p in PEDESTAL_PRESETS if p < clamped_curr - tolerance]
+            candidates = [p for p in presets if p < clamped_curr - tolerance]
             if candidates:
                 target_pct = candidates[-1]
-                at_limit = (target_pct <= PEDESTAL_PRESETS[0])
+                at_limit = (target_pct <= presets[0])
             else:
-                target_pct = PEDESTAL_PRESETS[0]
+                target_pct = presets[0]
                 at_limit = True
             return target_pct, at_limit
         else:
@@ -884,17 +900,82 @@ class RobotBackend:
                     rmax = self.follower_config["aux_7"]["range_max"]
                     curr_pct = round(max(0.0, min(100.0, (s7["raw"] - rmin) / float(rmax - rmin) * 100.0)), 2)
                 else:
-                    curr_pct = 50.0
+                    curr_pct = float(self.poses[self.transition_pose_name][7])
 
         target_pct, at_limit = self.calc_next_s7_preset(curr_pct, direction)
 
-        if at_limit and abs(curr_pct - target_pct) <= 1.5:
+        if at_limit and abs(curr_pct - target_pct) <= self.pedestal_tolerance_pct:
             return True, False, f"Pedestal limit reached ({target_pct}%)", target_pct, True
 
         ok = self.set_servo_target(7, target_pct)
         if not ok:
             return False, False, "Hardware Error: Failed to write target to Servo 7", target_pct, at_limit
         return True, True, f"Pedestal moved to {target_pct}%", target_pct, at_limit
+
+    def halt_gantry(self) -> Tuple[bool, int]:
+        """Immediately halts any in-flight Mode 3 gantry motion and snaps dead-reckoning to live clamped position."""
+        with self._lock:
+            rmin = int(self.follower_config["gantry_8"]["range_min"])
+            rmax = int(self.follower_config["gantry_8"]["range_max"])
+            was_moving = self.is_gantry_moving()
+            cur_pos = max(rmin, min(rmax, self._get_current_gantry_pos()))
+            self._gantry_pos = cur_pos
+            self._gantry_motion_start_pos = cur_pos
+            self._gantry_motion_target_pos = cur_pos
+            self._gantry_motion_start_time = 0.0
+            norm_cur = round(max(0.0, min(100.0, (cur_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
+            self.servos[8]["raw"] = cur_pos
+            self.servos[8]["pos"] = cur_pos
+            self.servos[8]["normalized"] = norm_cur
+            self._save_gantry_state(cur_pos)
+
+            if was_moving and self.servo_hardware_active and self.port_handler and self.packet_handler:
+                try:
+                    step_speed = max(100, min(self.max_coordinated_speed, int(self.follower_config["gantry_8"]["default_speed"])))
+                    data_write = [0, 0, 0, 0, step_speed & 0xFF, (step_speed >> 8) & 0xFF]
+                    s8_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 42, 6)
+                    s8_sync.addParam(8, data_write)
+                    s8_sync.txPacket()
+                    self._last_servo_cmd_time = time.time()
+                    self._motion_duration = self.min_step_duration_sec
+                    logger.info("Halted Gantry S8 at %d ticks (%.1f%%)", cur_pos, norm_cur)
+                except Exception as e:
+                    logger.warning("Failed writing halt packet to Gantry S8: %s", e)
+                    return False, cur_pos
+            return True, cur_pos
+
+    def step_gantry(self, direction: str) -> Tuple[bool, bool, str, int, bool]:
+        """Executes a bounded step on Gantry Motor 8 strictly within [range_min, range_max]
+        without stomping an active in-flight Mode 3 trajectory.
+        Returns (ok, moved, msg, target_ticks, at_limit).
+        """
+        direction = str(direction).lower()
+        rmin = int(self.follower_config["gantry_8"]["range_min"])
+        rmax = int(self.follower_config["gantry_8"]["range_max"])
+
+        with self._lock:
+            if self.is_gantry_moving():
+                cur_pos = self._get_current_gantry_pos()
+                return True, False, f"Gantry step in progress ({cur_pos} ticks)", cur_pos, False
+            cur_pos = self._get_current_gantry_pos()
+
+        if direction in ("right", "cw"):
+            target_ticks = min(rmax, cur_pos + self.gantry_step_ticks)
+            at_limit = (target_ticks >= rmax)
+        elif direction in ("left", "ccw"):
+            target_ticks = max(rmin, cur_pos - self.gantry_step_ticks)
+            at_limit = (target_ticks <= rmin)
+        else:
+            raise ValueError(f"Invalid gantry direction: '{direction}'. Expected 'left'/'ccw' or 'right'/'cw'.")
+
+        if abs(target_ticks - cur_pos) <= self.gantry_target_deadband_ticks:
+            return True, False, f"Gantry limit reached ({target_ticks} ticks)", target_ticks, True
+
+        norm_target = max(0.0, min(100.0, ((target_ticks - rmin) / float(rmax - rmin)) * 100.0))
+        ok = self.set_servo_target(8, norm_target)
+        if not ok:
+            return False, False, "Hardware Error: Failed to write target to Servo 8", target_ticks, at_limit
+        return True, True, f"Gantry moved to {target_ticks} ticks", target_ticks, at_limit
 
     def set_servo_torque(self, sid: int, enable: bool) -> bool:
         if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
@@ -912,7 +993,7 @@ class RobotBackend:
                 self._save_gantry_state(cur_pos)
 
             self._last_servo_cmd_time = time.time()
-            self._motion_duration = 0.25
+            self._motion_duration = self.min_step_duration_sec
             res = self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1 if enable else 0)
             if res != 0:
                 logger.warning("Error setting servo %d torque to %s (comm code %d)", sid, enable, res)

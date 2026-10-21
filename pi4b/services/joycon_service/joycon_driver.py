@@ -1,8 +1,6 @@
+import json
 import logging
-import math
 import os
-import struct
-import sys
 import time
 from typing import Dict, Any, Optional, Tuple, List
 
@@ -13,77 +11,115 @@ except ImportError:
 
 logger = logging.getLogger("joycon.driver")
 
-_CONFIG = {
-    "hardware": {
-        "vendor_id": 0x057E,
-        "product_ids": {
-            "joycon_l": 0x2006,
-            "joycon_r": 0x2007,
-            "pro_controller": 0x2009
-        },
-        "mac_address": "UNKNOWN"
-    },
-    "control": {
-        "deadzone": 0.1,
-        "stick_center_x": 2048,
-        "stick_center_y": 2048,
-        "stick_min_default": 0,
-        "stick_max_default": 4095
-    },
-    "imu": {
-        "accel_scale_g": 4096.0,
-        "gyro_scale_dps": 13371.0,
-        "gyro_deadband_dps": 2.0,
-        "gyro_offset_default": [0, 0, 0]
-    }
-}
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 
-VENDOR_ID = _CONFIG["hardware"]["vendor_id"]
-JOYCON_L_PID = _CONFIG["hardware"]["product_ids"]["joycon_l"]
-JOYCON_R_PID = _CONFIG["hardware"]["product_ids"]["joycon_r"]
-PRO_CTRL_PID = _CONFIG["hardware"]["product_ids"]["pro_controller"]
-JOYCON_PIDS = (JOYCON_L_PID, JOYCON_R_PID, PRO_CTRL_PID)
+
+def load_driver_config(config_path: str = CONFIG_PATH) -> Dict[str, Any]:
+    if not os.path.exists(config_path):
+        raise FileNotFoundError(f"Missing required Joy-Con driver config: {config_path}")
+    with open(config_path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    _ = cfg["hardware"]["vendor_id"]
+    _ = cfg["hardware"]["product_ids"]["joycon_l"]
+    _ = cfg["hardware"]["product_ids"]["joycon_r"]
+    _ = cfg["hardware"]["product_ids"]["pro_controller"]
+    _ = cfg["hardware"]["init_step_delay_sec"]
+    _ = cfg["control"]["deadzone"]
+    _ = cfg["control"]["stick_center_default"]
+    _ = cfg["control"]["stick_min_default"]
+    _ = cfg["control"]["stick_max_default"]
+    _ = cfg["control"]["stick_span"]
+    _ = cfg["control"]["warmup_frames"]
+    _ = cfg["control"]["auto_zero_samples"]
+    _ = cfg["imu"]["gyro_offset_default"]
+    return cfg
+
 
 class JoyConDriver:
     """Manages raw HID communication with a Nintendo Switch Joy-Con."""
 
     RUMBLE_NEUTRAL = b"\x00\x01\x40\x40\x00\x01\x40\x40"
 
-    def __init__(self, vendor_id: int = VENDOR_ID, product_id: Optional[int] = None):
-        self.config = _CONFIG
-        self.vendor_id = vendor_id
+    def __init__(self, vendor_id: Optional[int] = None, product_id: Optional[int] = None, config_path: str = CONFIG_PATH):
+        self.config = load_driver_config(config_path)
+        hw_cfg = self.config["hardware"]
+        ctrl_cfg = self.config["control"]
+        pids = hw_cfg["product_ids"]
+
+        self.vendor_id: int = int(vendor_id if vendor_id is not None else hw_cfg["vendor_id"])
+        self.joycon_l_pid: int = int(pids["joycon_l"])
+        self.joycon_r_pid: int = int(pids["joycon_r"])
+        self.pro_ctrl_pid: int = int(pids["pro_controller"])
+        self.joycon_pids: Tuple[int, int, int] = (self.joycon_l_pid, self.joycon_r_pid, self.pro_ctrl_pid)
+        self.init_step_delay_sec: float = float(hw_cfg["init_step_delay_sec"])
+
+        self.deadzone: float = float(ctrl_cfg["deadzone"])
+        self.stick_center_default: int = int(ctrl_cfg["stick_center_default"])
+        self.stick_span: float = float(ctrl_cfg["stick_span"])
+        self.warmup_frames_target: int = int(ctrl_cfg["warmup_frames"])
+        self.auto_zero_samples: int = int(ctrl_cfg["auto_zero_samples"])
+
         self.product_id = product_id
         self.device = None
         self.fd: Optional[int] = None
-        self.mac_address: str = "UNKNOWN"
+        self.mac_address: str = str(hw_cfg["mac_address"])
         self.controller_type: str = "UNKNOWN"
         self.is_left: bool = False
-        self.packet_counter = 0
+        self.packet_counter: int = 0
 
         self.accel_offset = [0, 0, 0]
         self.accel_coeff = [1.0, 1.0, 1.0]
         self.gyro_offset = list(self.config["imu"]["gyro_offset_default"])
         self.gyro_coeff = [1.0, 1.0, 1.0]
         self.stick_cal = {
-            "center_x": self.config["control"]["stick_center_x"],
-            "center_y": self.config["control"]["stick_center_y"],
-            "min_x": self.config["control"]["stick_min_default"],
-            "max_x": self.config["control"]["stick_max_default"],
-            "min_y": self.config["control"]["stick_min_default"],
-            "max_y": self.config["control"]["stick_max_default"],
+            "center_x": self.stick_center_default,
+            "center_y": self.stick_center_default,
+            "min_x": int(ctrl_cfg["stick_min_default"]),
+            "max_x": int(ctrl_cfg["stick_max_default"]),
+            "min_y": int(ctrl_cfg["stick_min_default"]),
+            "max_y": int(ctrl_cfg["stick_max_default"]),
         }
 
+        self.zero_calibrated: bool = False
+        self._warmup_frames: int = 0
+        self._calib_samples_x: List[int] = []
+        self._calib_samples_y: List[int] = []
+        self.center_x: int = self.stick_center_default
+        self.center_y: int = self.stick_center_default
+
+    def _reset_calibration_state(self, skip_warmup: bool = False) -> None:
+        self.zero_calibrated = False
+        self._warmup_frames = self.warmup_frames_target if skip_warmup else 0
+        self._calib_samples_x = []
+        self._calib_samples_y = []
+        self.center_x = self.stick_center_default
+        self.center_y = self.stick_center_default
+
     @staticmethod
-    def _find_linux_hidraw() -> Optional[Tuple[str, int]]:
+    def neutral_report() -> Dict[str, Any]:
+        btn_names = (
+            "a", "b", "x", "y", "r", "zr", "plus", "minus",
+            "up", "down", "left", "right", "l", "zl", "sr", "sl", "r_sr", "r_sl"
+        )
+        return {
+            "buttons": {k: False for k in btn_names},
+            "stick": {
+                "norm_x": 0.0,
+                "norm_y": 0.0,
+            }
+        }
+
+    def _find_linux_hidraw(self) -> Optional[Tuple[str, int]]:
         import glob
+        vendor_hex = f"{self.vendor_id:08X}"
         for p in glob.glob("/sys/class/hidraw/hidraw*"):
             uevent_path = os.path.join(p, "device", "uevent")
             if os.path.exists(uevent_path):
                 try:
                     with open(uevent_path, "r", encoding="utf-8") as f:
                         txt = f.read()
-                    if "0000057E" in txt:
-                        for pid in JOYCON_PIDS:
+                    if vendor_hex in txt:
+                        for pid in self.joycon_pids:
                             if f"{pid:04X}" in txt or f"{pid:08X}" in txt:
                                 dev_name = os.path.basename(p)
                                 return f"/dev/{dev_name}", pid
@@ -91,26 +127,24 @@ class JoyConDriver:
                     logger.debug("Could not read uevent at %s: %s", uevent_path, e)
         return None
 
-    @staticmethod
-    def find_devices() -> List[Dict[str, Any]]:
+    def find_devices(self) -> List[Dict[str, Any]]:
         matched = []
         if hid is None:
             return matched
-            
+
         try:
-            raw_devices = hid.enumerate(VENDOR_ID, 0)
+            raw_devices = hid.enumerate(self.vendor_id, 0)
         except Exception as e:
             logger.warning("hid.enumerate error: %s", e)
             return []
 
         for d in raw_devices:
             pid = d["product_id"]
-            if pid in JOYCON_PIDS:
+            if pid in self.joycon_pids:
                 matched.append(d)
         return matched
 
     def open(self) -> bool:
-        # First priority on Linux: direct /dev/hidraw character device (no C library dependencies)
         if os.name != "nt":
             linux_dev = self._find_linux_hidraw()
             if linux_dev:
@@ -118,12 +152,13 @@ class JoyConDriver:
                 try:
                     self.fd = os.open(dev_path, os.O_RDWR | os.O_NONBLOCK)
                     self.product_id = pid
-                    self.is_left = (self.product_id == JOYCON_L_PID)
-                    self.controller_type = "Joy-Con (L)" if self.is_left else ("Joy-Con (R)" if self.product_id == JOYCON_R_PID else "Pro Controller")
+                    self.is_left = (self.product_id == self.joycon_l_pid)
+                    self.controller_type = (
+                        "Joy-Con (L)" if self.is_left
+                        else ("Joy-Con (R)" if self.product_id == self.joycon_r_pid else "Pro Controller")
+                    )
                     logger.info("Opened Linux hidraw device: %s (%s)", dev_path, self.controller_type)
-                    self.zero_calibrated = False
-                    self._calib_samples_x = []
-                    self._calib_samples_y = []
+                    self._reset_calibration_state(skip_warmup=False)
                     self._enable_sensors_and_full_reports()
                     return True
                 except OSError as e:
@@ -135,15 +170,17 @@ class JoyConDriver:
                             logger.debug("Failed closing fd: %s", e_close)
                     self.fd = None
 
-        # Fallback to hidapi (Windows or fallback environments)
         devices = self.find_devices()
         if not devices:
             return False
 
         target_device = devices[0]
         self.product_id = int(target_device["product_id"])
-        self.is_left = (self.product_id == JOYCON_L_PID)
-        self.controller_type = "Joy-Con (L)" if self.is_left else ("Joy-Con (R)" if self.product_id == JOYCON_R_PID else "Pro Controller")
+        self.is_left = (self.product_id == self.joycon_l_pid)
+        self.controller_type = (
+            "Joy-Con (L)" if self.is_left
+            else ("Joy-Con (R)" if self.product_id == self.joycon_r_pid else "Pro Controller")
+        )
 
         try:
             self.device = hid.device()
@@ -155,16 +192,12 @@ class JoyConDriver:
             self.device = None
             return False
 
-        self.zero_calibrated = False
-        self._calib_samples_x = []
-        self._calib_samples_y = []
+        self._reset_calibration_state(skip_warmup=False)
         self._enable_sensors_and_full_reports()
         return True
 
     def close(self) -> None:
-        self.zero_calibrated = False
-        self._calib_samples_x = []
-        self._calib_samples_y = []
+        self._reset_calibration_state(skip_warmup=False)
         if self.fd is not None:
             try:
                 os.close(self.fd)
@@ -203,17 +236,16 @@ class JoyConDriver:
     def _enable_sensors_and_full_reports(self) -> None:
         try:
             self._write_output_report(b"\x01", b"\x40", b"\x01")
-            time.sleep(0.02)
+            time.sleep(self.init_step_delay_sec)
             self._write_output_report(b"\x01", b"\x03", b"\x30")
-            time.sleep(0.02)
-            # Set Player 1 LED to stop the sync flashing pattern
+            time.sleep(self.init_step_delay_sec)
             self._write_output_report(b"\x01", b"\x30", b"\x01")
-            time.sleep(0.02)
+            time.sleep(self.init_step_delay_sec)
             logger.info("Enabled 60Hz standard 0x30 reporting mode and set Player 1 LED.")
         except Exception as e:
             logger.error("Failed to enable 60Hz report mode: %s", e)
 
-    def read_report(self, timeout_ms: int = 50) -> Optional[bytes]:
+    def read_report(self, timeout_ms: int) -> Optional[bytes]:
         if self.fd is not None:
             import select
             r, _, _ = select.select([self.fd], [], [], timeout_ms / 1000.0)
@@ -232,19 +264,15 @@ class JoyConDriver:
             return data
         return None
 
-    def parse_report_3F(self, raw: bytes) -> Dict[str, Any]:
+    def parse_report_3F(self, raw: bytes) -> Optional[Dict[str, Any]]:
         if len(raw) < 8:
             return None
-        
-        # Periodic attempt to re-enable 60Hz mode
+
         if self.packet_counter % 60 == 0:
             logger.warning("In 0x3F mode. Trying to request 0x30...")
             self._enable_sensors_and_full_reports()
 
-        # Simple HID format parsing
         b1, b2 = raw[1], raw[2]
-        
-        # This is a functional mapping based on standard HID
         return {
             "buttons": {
                 "a": bool(b1 & 0x08), "b": bool(b1 & 0x04), "x": bool(b1 & 0x02), "y": bool(b1 & 0x01),
@@ -253,8 +281,8 @@ class JoyConDriver:
                 "sr": False, "sl": False
             },
             "stick": {
-                "norm_x": max(-1.0, min(1.0, (raw[4] - 128) / 128.0)) if len(raw) > 4 else 0.0,
-                "norm_y": max(-1.0, min(1.0, (raw[5] - 128) / 128.0)) if len(raw) > 5 else 0.0,
+                "norm_x": 0.0,
+                "norm_y": 0.0,
             }
         }
 
@@ -299,42 +327,32 @@ class JoyConDriver:
 
         # Recalibrate stick on Plus or Minus press
         if btn_plus or btn_minus:
-            if getattr(self, "zero_calibrated", False):
+            if self.zero_calibrated:
                 logger.info("🔄 Recalibrating stick zero on button press...")
-            self.zero_calibrated = False
-            self._warmup_frames = 25
-            self._calib_samples_x = []
-            self._calib_samples_y = []
+            self._reset_calibration_state(skip_warmup=True)
 
-        # Auto-zero center calibration
-        if not getattr(self, "zero_calibrated", False):
-            if not hasattr(self, "_warmup_frames"):
-                self._warmup_frames = 0
-                self._calib_samples_x = []
-                self._calib_samples_y = []
-            
+        # Auto-zero center calibration; clamp stick output to 0.0 until calibration finishes
+        if not self.zero_calibrated:
             self._warmup_frames += 1
-            if self._warmup_frames > 25:
+            if self._warmup_frames > self.warmup_frames_target:
                 self._calib_samples_x.append(raw_stick_x)
                 self._calib_samples_y.append(raw_stick_y)
-                if len(self._calib_samples_x) >= 20:
+                if len(self._calib_samples_x) >= self.auto_zero_samples:
                     self.center_x = int(sum(self._calib_samples_x) / len(self._calib_samples_x))
                     self.center_y = int(sum(self._calib_samples_y) / len(self._calib_samples_y))
                     self.zero_calibrated = True
                     logger.info("🎯 Stick auto-zero calibrated: center_x=%d, center_y=%d", self.center_x, self.center_y)
 
-        center_x = getattr(self, "center_x", 2048)
-        center_y = getattr(self, "center_y", 2048)
-        span_x = 1400.0
-        span_y = 1400.0
-
-        # Calibrated norm
-        norm_x = max(-1.0, min(1.0, (raw_stick_x - center_x) / span_x))
-        norm_y = max(-1.0, min(1.0, (raw_stick_y - center_y) / span_y))
-        
-        deadzone = float(self.config["control"]["deadzone"])
-        if abs(norm_x) < deadzone: norm_x = 0.0
-        if abs(norm_y) < deadzone: norm_y = 0.0
+        if not self.zero_calibrated:
+            norm_x = 0.0
+            norm_y = 0.0
+        else:
+            norm_x = max(-1.0, min(1.0, (raw_stick_x - self.center_x) / self.stick_span))
+            norm_y = max(-1.0, min(1.0, (raw_stick_y - self.center_y) / self.stick_span))
+            if abs(norm_x) < self.deadzone:
+                norm_x = 0.0
+            if abs(norm_y) < self.deadzone:
+                norm_y = 0.0
 
         return {
             "buttons": {
@@ -347,14 +365,6 @@ class JoyConDriver:
                 "sr": btn_l_sr if self.is_left else btn_r_sr,
                 "sl": btn_l_sl if self.is_left else btn_r_sl,
                 "r_sr": btn_r_sr, "r_sl": btn_r_sl,
-                # Uppercase convenience aliases
-                "A": btn_a, "B": btn_b, "X": btn_x, "Y": btn_y,
-                "R": btn_r, "ZR": btn_zr, "L": btn_l, "ZL": btn_zl,
-                "PLUS": btn_plus, "MINUS": btn_minus,
-                "UP": btn_up, "DOWN": btn_down,
-                "LEFT": btn_left, "RIGHT": btn_right,
-                "SR": btn_l_sr if self.is_left else btn_r_sr,
-                "SL": btn_l_sl if self.is_left else btn_r_sl,
             },
             "stick": {
                 "norm_x": round(norm_x, 3),

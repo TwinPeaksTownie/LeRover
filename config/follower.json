@@ -53,7 +53,9 @@
     "homing_offset": 0,
     "range_min": 172,
     "range_max": 3924,
-    "default_speed": 400
+    "default_speed": 400,
+    "presets_pct": [0.0, 12.5, 25.0, 37.5, 50.0, 62.5, 75.0, 87.5, 100.0],
+    "limit_tolerance_pct": 1.5
   },
   "gantry_8": {
     "id": 8,
@@ -61,13 +63,17 @@
     "homing_offset": 0,
     "range_min": 150,
     "range_max": 4700,
-    "default_speed": 400
+    "default_speed": 400,
+    "step_ticks": 500,
+    "settling_tail_sec": 0.08,
+    "target_deadband_ticks": 5
   },
   "motion_defaults": {
     "default_speed": 2400,
     "default_acceleration": 50,
     "min_coordinated_speed": 150,
     "max_coordinated_speed": 3400,
+    "min_step_duration_sec": 0.25,
     "transition_pose": "sit",
     "transition_duration_sec": 1.5
   },
