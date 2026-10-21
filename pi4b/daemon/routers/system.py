@@ -80,18 +80,6 @@ async def step_gantry(cmd: GantryStepRequest, request: Request):
         raise HTTPException(status_code=403, detail="App does not have control lock")
 
     direction = cmd.direction.lower()
-    if direction == "halt":
-        ok, pos = backend.halt_gantry()
-        if not ok:
-            raise HTTPException(status_code=500, detail="Failed to halt gantry")
-        return {
-            "status": "ok",
-            "target": pos,
-            "moved": False,
-            "at_limit": False,
-            "message": f"Gantry halted at {pos} ticks"
-        }
-
     ok, moved, msg, target_ticks, at_limit = backend.step_gantry(direction)
     if not ok:
         raise HTTPException(status_code=500, detail=msg)

@@ -80,7 +80,7 @@ def test_recalibration_has_no_double_offset():
         app.shutdown()
 
 
-def test_aux_mode_gantry_step_and_halt_on_release():
+def test_aux_mode_gantry_discrete_step_no_midstep_halt():
     app = TeleopApp()
     posted = []
     app._post = lambda ep, data: posted.append((ep, data))
@@ -103,11 +103,10 @@ def test_aux_mode_gantry_step_and_halt_on_release():
         gantry_cmds = [d for ep, d in posted if ep == "/gantry_step"]
         assert len(gantry_cmds) == 1
 
-        # Releasing stick to 0.0 immediately dispatches halt
+        # Releasing stick to 0.0 must NOT dispatch a mid-step halt that corrupts dead reckoning
         app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": dict(base_buttons)})
         gantry_cmds = [d for ep, d in posted if ep == "/gantry_step"]
-        assert len(gantry_cmds) == 2
-        assert gantry_cmds[1]["direction"] == "halt"
+        assert len(gantry_cmds) == 1
     finally:
         app.shutdown()
 
@@ -148,6 +147,6 @@ def test_backend_runaway_reset_and_gantry_limits():
 if __name__ == "__main__":
     test_driver_clamps_stick_to_zero_until_calibrated()
     test_recalibration_has_no_double_offset()
-    test_aux_mode_gantry_step_and_halt_on_release()
+    test_aux_mode_gantry_discrete_step_no_midstep_halt()
     test_backend_runaway_reset_and_gantry_limits()
     print("ALL TESTS PASSED")

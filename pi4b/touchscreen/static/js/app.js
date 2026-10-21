@@ -219,12 +219,43 @@ export function sendSliderMove(targetVal) {
 }
 
 export function nudgeSlider(delta) {
-    const basePos = (lastCommandedGantryPos !== null && (Date.now() - lastCommandedGantryTime < 1500))
-        ? lastCommandedGantryPos
-        : currentVerifiedPos;
-    let targetVal = basePos + delta;
-    targetVal = Math.max(gantryLimits.min, Math.min(gantryLimits.max, targetVal));
-    sendSliderMove(targetVal);
+    const direction = delta < 0 ? 'left' : 'right';
+    const dirStr = direction === 'left' ? 'LEFT' : 'RIGHT';
+    const displayEl = document.getElementById('sliderValDisplay');
+    const drawerDisplayEl = document.getElementById('drawerSliderValDisplay');
+    if (displayEl) {
+        displayEl.innerText = 'STEPPING ' + dirStr + '...';
+        displayEl.style.color = '#f8d800';
+    }
+    if (drawerDisplayEl) {
+        drawerDisplayEl.innerText = 'Gantry: STEPPING ' + dirStr + '...';
+        drawerDisplayEl.style.color = '#f8d800';
+    }
+    api.sendGantryStep(direction)
+        .then(async r => {
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok || data.status === 'error') {
+                const errMsg = data.detail || data.message || data.error || 'GANTRY UNRESPONSIVE';
+                ui.setHeaderAlert(errMsg);
+                if (drawerDisplayEl) {
+                    drawerDisplayEl.innerText = errMsg;
+                    drawerDisplayEl.style.color = '#ff3344';
+                }
+            } else if (data.at_limit && data.message) {
+                ui.setHeaderAlert(data.message.toUpperCase());
+                if (drawerDisplayEl) {
+                    drawerDisplayEl.innerText = data.message.toUpperCase();
+                    drawerDisplayEl.style.color = '#ff3344';
+                }
+            }
+        })
+        .catch(() => {
+            ui.setHeaderAlert('NETWORK ERROR');
+            if (drawerDisplayEl) {
+                drawerDisplayEl.innerText = 'NETWORK ERROR';
+                drawerDisplayEl.style.color = '#ff3344';
+            }
+        });
 }
 
 export function syncGantryPosition(pos) {

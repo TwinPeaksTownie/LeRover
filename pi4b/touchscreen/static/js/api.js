@@ -57,6 +57,14 @@ export function sendSliderMove(targetVal) {
     }, 2500);
 }
 
+export function sendGantryStep(direction) {
+    return safeFetch('/api/gantry_step', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ direction })
+    }, 2500);
+}
+
 export function sendPedestalStep(direction) {
     return safeFetch('/api/pedestal_step', {
         method: 'POST',

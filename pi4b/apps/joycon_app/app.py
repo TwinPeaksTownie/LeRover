@@ -75,7 +75,6 @@ class TeleopApp:
         self.running = False
         self.last_drive_send = 0.0
         self.neutral_sent = False
-        self.gantry_halt_sent = True
         self.b_press_time = 0.0
 
         # Single-worker FIFO thread pool guarantees strict chronological command ordering
@@ -124,7 +123,6 @@ class TeleopApp:
             self.mode = "AUX"
             self.is_armed = False
             self.neutral_sent = True
-            self.gantry_halt_sent = True
             logger.info("⚙️ [MODE SWITCH] AUX Mode (Pedestal / Gantry). Drivetrain disarmed.")
             self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
             self.play_chime("mode_switch_aux")
@@ -132,9 +130,7 @@ class TeleopApp:
             self.mode = "ROVER"
             self.is_armed = True
             self.neutral_sent = False
-            self.gantry_halt_sent = True
             logger.info("🏎️ [MODE SWITCH] ROVER Mode (Drivetrain armed).")
-            self._post("/gantry_step", {"app_name": self.app_name, "direction": "halt"})
             self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
             self.play_chime("mode_switch_rover")
 
@@ -149,13 +145,10 @@ class TeleopApp:
 
     def on_recalibrate(self) -> None:
         # Stick auto-zero is handled directly in joycon_driver.py on Plus/Minus press;
-        # reset local stick state and halt active motion while the driver collects new samples.
+        # reset local stick state and zero drivetrain while the driver collects new samples.
         self.current_x = 0.0
         self.current_y = 0.0
         self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
-        if self.mode == "AUX":
-            self._post("/gantry_step", {"app_name": self.app_name, "direction": "halt"})
-            self.gantry_halt_sent = True
         logger.info("🎯 Stick recalibration requested; zeroing local state.")
 
     def process_drive_logic(self) -> None:
@@ -189,19 +182,14 @@ class TeleopApp:
                     self.last_drive_send = now
         else:
             # AUX Mode:
-            # - Stick X = Gantry (servo 8) bounded step left/right, halted immediately on release
+            # - Stick X = Gantry (servo 8) bounded step left/right within JSON limits
             # - R Button Click = Pedestal (servo 7) step clockwise / right
             # - ZR Button Click = Pedestal (servo 7) step counter-clockwise / left
             if x_norm != 0.0:
-                self.gantry_halt_sent = False
                 if (now - self.last_aux_action_time) >= self.aux_lock_duration_sec:
                     direction = "right" if x_norm > 0.0 else "left"
                     self._post("/gantry_step", {"app_name": self.app_name, "direction": direction})
                     self.last_aux_action_time = now
-            else:
-                if not self.gantry_halt_sent:
-                    self._post("/gantry_step", {"app_name": self.app_name, "direction": "halt"})
-                    self.gantry_halt_sent = True
 
             r_click = self.btn_r and not self.prev_btn_r
             zr_click = self.btn_zr and not self.prev_btn_zr
@@ -261,7 +249,6 @@ class TeleopApp:
         logger.info("TeleopApp shutting down. Safe stop motors & release lock.")
         try:
             self._post_sync("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
-            self._post_sync("/gantry_step", {"app_name": self.app_name, "direction": "halt"})
             self._post_sync("/apps/release", {"app_name": self.app_name, "priority": 0})
         except Exception as e:
             logger.debug("Shutdown safe stop error: %s", e)

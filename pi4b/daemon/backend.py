@@ -209,12 +209,14 @@ class RobotBackend:
             return self._gantry_pos
         dt = time.time() - self._gantry_motion_start_time
         total_delta = self._gantry_motion_target_pos - self._gantry_motion_start_pos
-        travel_dist = int(self._gantry_motion_speed * dt)
+        travel_dist = int(round(self._gantry_motion_speed * dt))
+        duration_sec = (abs(total_delta) / float(max(1, self._gantry_motion_speed))) + self.gantry_settling_tail_sec
         if travel_dist >= abs(total_delta):
             self._gantry_pos = max(rmin, min(rmax, self._gantry_motion_target_pos))
-            self._gantry_motion_start_pos = self._gantry_pos
-            self._gantry_motion_target_pos = self._gantry_pos
-            self._gantry_motion_start_time = 0.0
+            if dt >= duration_sec:
+                self._gantry_motion_start_pos = self._gantry_pos
+                self._gantry_motion_target_pos = self._gantry_pos
+                self._gantry_motion_start_time = 0.0
             return self._gantry_pos
         if total_delta > 0:
             sign = 1
@@ -744,7 +746,7 @@ class RobotBackend:
 
         rmin = self.follower_config[name]["range_min"]
         rmax = self.follower_config[name]["range_max"]
-        raw_target = int(rmin + (norm_target / 100.0) * (rmax - rmin))
+        raw_target = int(round(rmin + (norm_target / 100.0) * (rmax - rmin)))
         raw_target = max(min(rmin, rmax), min(max(rmin, rmax), raw_target))
         motor_cfg = self.follower_config[name]
         if speed is not None and speed > 0:
@@ -912,41 +914,10 @@ class RobotBackend:
             return False, False, "Hardware Error: Failed to write target to Servo 7", target_pct, at_limit
         return True, True, f"Pedestal moved to {target_pct}%", target_pct, at_limit
 
-    def halt_gantry(self) -> Tuple[bool, int]:
-        """Immediately halts any in-flight Mode 3 gantry motion and snaps dead-reckoning to live clamped position."""
-        with self._lock:
-            rmin = int(self.follower_config["gantry_8"]["range_min"])
-            rmax = int(self.follower_config["gantry_8"]["range_max"])
-            was_moving = self.is_gantry_moving()
-            cur_pos = max(rmin, min(rmax, self._get_current_gantry_pos()))
-            self._gantry_pos = cur_pos
-            self._gantry_motion_start_pos = cur_pos
-            self._gantry_motion_target_pos = cur_pos
-            self._gantry_motion_start_time = 0.0
-            norm_cur = round(max(0.0, min(100.0, (cur_pos - rmin) / float(rmax - rmin) * 100.0)), 2)
-            self.servos[8]["raw"] = cur_pos
-            self.servos[8]["pos"] = cur_pos
-            self.servos[8]["normalized"] = norm_cur
-            self._save_gantry_state(cur_pos)
-
-            if was_moving and self.servo_hardware_active and self.port_handler and self.packet_handler:
-                try:
-                    step_speed = max(100, min(self.max_coordinated_speed, int(self.follower_config["gantry_8"]["default_speed"])))
-                    data_write = [0, 0, 0, 0, step_speed & 0xFF, (step_speed >> 8) & 0xFF]
-                    s8_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 42, 6)
-                    s8_sync.addParam(8, data_write)
-                    s8_sync.txPacket()
-                    self._last_servo_cmd_time = time.time()
-                    self._motion_duration = self.min_step_duration_sec
-                    logger.info("Halted Gantry S8 at %d ticks (%.1f%%)", cur_pos, norm_cur)
-                except Exception as e:
-                    logger.warning("Failed writing halt packet to Gantry S8: %s", e)
-                    return False, cur_pos
-            return True, cur_pos
-
     def step_gantry(self, direction: str) -> Tuple[bool, bool, str, int, bool]:
         """Executes a bounded step on Gantry Motor 8 strictly within [range_min, range_max]
         without stomping an active in-flight Mode 3 trajectory.
+        Refuses any step that would move beyond [range_min, range_max].
         Returns (ok, moved, msg, target_ticks, at_limit).
         """
         direction = str(direction).lower()
@@ -960,16 +931,17 @@ class RobotBackend:
             cur_pos = self._get_current_gantry_pos()
 
         if direction in ("right", "cw"):
+            if cur_pos >= rmax:
+                return True, False, f"Gantry limit reached ({rmax} ticks)", rmax, True
             target_ticks = min(rmax, cur_pos + self.gantry_step_ticks)
             at_limit = (target_ticks >= rmax)
         elif direction in ("left", "ccw"):
+            if cur_pos <= rmin:
+                return True, False, f"Gantry limit reached ({rmin} ticks)", rmin, True
             target_ticks = max(rmin, cur_pos - self.gantry_step_ticks)
             at_limit = (target_ticks <= rmin)
         else:
             raise ValueError(f"Invalid gantry direction: '{direction}'. Expected 'left'/'ccw' or 'right'/'cw'.")
-
-        if abs(target_ticks - cur_pos) <= self.gantry_target_deadband_ticks:
-            return True, False, f"Gantry limit reached ({target_ticks} ticks)", target_ticks, True
 
         norm_target = max(0.0, min(100.0, ((target_ticks - rmin) / float(rmax - rmin)) * 100.0))
         ok = self.set_servo_target(8, norm_target)

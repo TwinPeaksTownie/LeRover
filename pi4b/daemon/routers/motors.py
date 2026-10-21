@@ -1,6 +1,7 @@
 from typing import Dict, Any, Optional
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel
+from pi4b.media.audio_player import get_audio_file
 
 router = APIRouter(prefix="/motor", tags=["motor"])
 
@@ -67,9 +68,23 @@ async def set_servo(cmd: ServoCommand, request: Request):
     target_norm = cmd.target
     if cmd.ticks is not None:
         motor_name = backend.motor_id_to_name[cmd.servo_id]
-        rmin = backend.follower_config[motor_name]["range_min"]
-        rmax = backend.follower_config[motor_name]["range_max"]
+        rmin = int(backend.follower_config[motor_name]["range_min"])
+        rmax = int(backend.follower_config[motor_name]["range_max"])
+        if cmd.servo_id == 8 and (cmd.ticks < rmin or cmd.ticks > rmax):
+            request.app.state.audio.play(get_audio_file("incorrect"), stop_previous=False, delay_sec=0.0, blocking=False)
+            return {
+                "status": "error",
+                "at_limit": True,
+                "message": f"Gantry limit reached ({rmin}-{rmax} ticks)"
+            }
         target_norm = max(0.0, min(100.0, ((cmd.ticks - rmin) / float(rmax - rmin)) * 100.0))
+    elif cmd.servo_id == 8 and target_norm is not None and (target_norm < 0.0 or target_norm > 100.0):
+        request.app.state.audio.play(get_audio_file("incorrect"), stop_previous=False, delay_sec=0.0, blocking=False)
+        return {
+            "status": "error",
+            "at_limit": True,
+            "message": "Gantry limit reached (0.0-100.0%)"
+        }
 
     if target_norm is None:
         raise HTTPException(status_code=400, detail="Missing target or ticks")
