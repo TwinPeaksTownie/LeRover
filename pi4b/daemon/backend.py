@@ -170,7 +170,6 @@ class RobotBackend:
     def _load_gantry_state(self) -> int:
         rmin = self.follower_config["gantry_8"]["range_min"]
         rmax = self.follower_config["gantry_8"]["range_max"]
-        center = (rmin + rmax) // 2
         if hasattr(self, "gantry_state_path") and os.path.exists(self.gantry_state_path):
             try:
                 with open(self.gantry_state_path, "r", encoding="utf-8") as f:
@@ -181,7 +180,7 @@ class RobotBackend:
                         return max(rmin, min(rmax, pos))
             except Exception as e:
                 logger.error("Failed to load gantry state: %s", e)
-        return center
+        return rmax
 
     def _save_gantry_state(self, pos_override: Optional[int] = None) -> None:
         if not hasattr(self, "gantry_state_path"):
@@ -299,6 +298,12 @@ class RobotBackend:
         if self.port_handler:
             try:
                 with self._lock:
+                    cur_gantry = self._get_current_gantry_pos()
+                    self._gantry_pos = cur_gantry
+                    self._gantry_motion_start_pos = cur_gantry
+                    self._gantry_motion_target_pos = cur_gantry
+                    self._gantry_motion_start_time = 0.0
+                    self._save_gantry_state(cur_gantry)
                     if self.packet_handler:
                         for sid in range(1, 9):
                             self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 0)
