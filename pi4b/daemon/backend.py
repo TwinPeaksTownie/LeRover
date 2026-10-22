@@ -138,18 +138,6 @@ class RobotBackend:
         self.serial_timeout = float(self.rover_config["hardware_interface"]["serial_timeout_sec"])
         self.write_timeout = float(self.rover_config["hardware_interface"]["write_timeout_sec"])
         self.max_consecutive_write_failures = int(self.rover_config["hardware_interface"]["max_consecutive_write_failures"])
-        
-        # Drivetrain Safety
-        self.runaway_enabled = bool(self.rover_config["safety"]["runaway_detection_enabled"])
-        self.runaway_timeout_sec = float(self.rover_config["safety"]["runaway_timeout_sec"])
-        self.neutral_deadband_us = int(self.rover_config["safety"]["neutral_deadband_us"])
-        
-        self.max_unchanged_cycles = max(1, int(self.runaway_timeout_sec * self.loop_rate_hz))
-        self.unchanged_pulse_cycles = 0
-        self.runaway_triggered = False
-        
-        self._last_tracked_left = self.neutral_pulse_us
-        self._last_tracked_right = self.neutral_pulse_us
 
         # Drivetrain State
         self._target_x: float = 0.0
@@ -161,7 +149,6 @@ class RobotBackend:
             "mode": "DISCONNECTED",
             "left_out": self.neutral_pulse_us,
             "right_out": self.neutral_pulse_us,
-            "runaway_triggered": False
         }
 
         # Servo State
@@ -465,18 +452,7 @@ class RobotBackend:
             self._target_y = 0.0
             self._current_left_val = 0.0
             self._current_right_val = 0.0
-            self.runaway_triggered = True
-            self.drivetrain_telemetry["runaway_triggered"] = True
         logger.critical("EMERGENCY STOP on Drivetrain! Clamped to neutral.")
-
-    def reset_runaway(self) -> None:
-        with self._lock:
-            self.runaway_triggered = False
-            self.unchanged_pulse_cycles = 0
-            self._last_tracked_left = self.neutral_pulse_us
-            self._last_tracked_right = self.neutral_pulse_us
-            self.drivetrain_telemetry["runaway_triggered"] = False
-        logger.info("Drivetrain runaway failsafe latch reset.")
 
     def change_speed_limit(self, delta: int) -> int:
         with self._lock:
@@ -494,8 +470,6 @@ class RobotBackend:
             self._target_x = x_clamped
             self._target_y = y_clamped
             self._last_drive_update = time.time()
-            if x_clamped == 0.0 and y_clamped == 0.0 and self.runaway_triggered:
-                self.reset_runaway()
 
     def _step_drivetrain_values(self, x: float, y: float) -> Tuple[int, int]:
         """Advances the drivetrain asymmetric slew ramp by one control cycle and returns (left_pulse, right_pulse)."""
@@ -590,36 +564,11 @@ class RobotBackend:
 
             left_pulse, right_pulse = self._step_drivetrain_values(x, y)
 
-            is_active_non_neutral = (abs(left_pulse - self.neutral_pulse_us) > self.neutral_deadband_us or
-                                     abs(right_pulse - self.neutral_pulse_us) > self.neutral_deadband_us)
-
-            if self.runaway_enabled and is_active_non_neutral:
-                if left_pulse == self._last_tracked_left and right_pulse == self._last_tracked_right:
-                    self.unchanged_pulse_cycles += 1
-                    if self.unchanged_pulse_cycles >= self.max_unchanged_cycles and not self.runaway_triggered:
-                        self.runaway_triggered = True
-                        logger.critical("Runaway detected! Failsafe to neutral.")
-                else:
-                    self._last_tracked_left = left_pulse
-                    self._last_tracked_right = right_pulse
-                    self.unchanged_pulse_cycles = 0
-            else:
-                self._last_tracked_left = left_pulse
-                self._last_tracked_right = right_pulse
-                self.unchanged_pulse_cycles = 0
-
-            if self.runaway_triggered:
-                left_pulse = self.neutral_pulse_us
-                right_pulse = self.neutral_pulse_us
-                self._current_left_val = 0.0
-                self._current_right_val = 0.0
-
             cmd_str = f"CMD:{left_pulse},{right_pulse},{self.neutral_pulse_us},0\n"
 
             with self._lock:
                 self.drivetrain_telemetry["left_out"] = left_pulse
                 self.drivetrain_telemetry["right_out"] = right_pulse
-                self.drivetrain_telemetry["runaway_triggered"] = self.runaway_triggered
 
             if ser and ser.is_open:
                 try:

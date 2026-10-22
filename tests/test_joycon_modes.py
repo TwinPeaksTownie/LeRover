@@ -111,18 +111,10 @@ def test_aux_mode_gantry_discrete_step_no_midstep_halt():
         app.shutdown()
 
 
-def test_backend_runaway_reset_and_gantry_limits():
+def test_backend_gantry_and_pedestal_limits():
     backend = RobotBackend(config_dir=os.path.join(REPO_ROOT, "config"))
     orig_gantry_pos = backend.get_current_gantry_pos()
     try:
-        backend.runaway_triggered = True
-        backend.drivetrain_telemetry["runaway_triggered"] = True
-
-        # Sending neutral drive command clears runaway latch
-        backend.set_drive(0.0, 0.0)
-        assert backend.runaway_triggered is False
-        assert backend.drivetrain_telemetry["runaway_triggered"] is False
-
         # Gantry step clamps strictly to [range_min, range_max]
         rmin = int(backend.follower_config["gantry_8"]["range_min"])
         rmax = int(backend.follower_config["gantry_8"]["range_max"])
@@ -200,6 +192,6 @@ if __name__ == "__main__":
     test_driver_clamps_stick_to_zero_until_calibrated()
     test_recalibration_has_no_double_offset()
     test_aux_mode_gantry_discrete_step_no_midstep_halt()
-    test_backend_runaway_reset_and_gantry_limits()
+    test_backend_gantry_and_pedestal_limits()
     test_drivetrain_slew_and_config_sync()
     print("ALL TESTS PASSED")
