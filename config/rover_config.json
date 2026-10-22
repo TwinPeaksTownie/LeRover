@@ -8,11 +8,13 @@
   },
   "control": {
     "command_timeout_sec": 0.3,
+    "accel_time_sec": 0.25,
+    "decel_time_sec": 0.15,
     "steering_trim": 0.05,
     "speed_step_pct": 5,
     "min_speed_pct": 10,
     "max_speed_pct_limit": 100,
-    "loop_rate_hz": 15
+    "loop_rate_hz": 30
   },
   "hardware_interface": {
     "assert_dtr": true,

@@ -157,29 +157,34 @@ def test_drivetrain_direct_drive_and_config_sync():
     backend = RobotBackend(config_dir=os.path.join(REPO_ROOT, "config"))
     orig_speed = backend.max_speed_pct
     try:
-        # 1. Verify single R click frame outputs direct 1-to-1 pulse offset immediately
+        # 1. Verify single R click frame steps off neutral immediately and reaches full speed across the 0.25s cushion
         left_p, right_p = backend._step_drivetrain_values(0.0, 1.0)
-        full_offset = int((backend.max_pulse_us - backend.neutral_pulse_us) * (backend.max_speed_pct / 100.0))
+        full_offset = int(round((backend.max_pulse_us - backend.neutral_pulse_us) * (backend.max_speed_pct / 100.0)))
         assert (left_p - backend.neutral_pulse_us) > 0
         assert (backend.neutral_pulse_us - right_p) > 0
+
+        for _ in range(10):
+            left_p, right_p = backend._step_drivetrain_values(0.0, 1.0)
         assert backend._current_left_val == min(1.0, 1.0 + backend.steering_trim)
         assert backend._current_right_val == max(-1.0, 1.0 - backend.steering_trim)
 
-        # 2. Verify releasing to 0.0 snaps directly to neutral (1500 us) in 1 frame
-        left_dec, right_dec = backend._step_drivetrain_values(0.0, 0.0)
+        # 2. Verify releasing to 0.0 ramps smoothly back to neutral (1500 us) across the 0.15s braking cushion
+        for _ in range(8):
+            left_dec, right_dec = backend._step_drivetrain_values(0.0, 0.0)
         assert backend._current_left_val == 0.0
         assert backend._current_right_val == 0.0
         assert left_dec == backend.neutral_pulse_us
         assert right_dec == backend.neutral_pulse_us
 
         # 3. Verify stationary turn commands full unscaled active_offset
-        left_t, right_t = backend._step_drivetrain_values(-1.0, 0.0)
+        for _ in range(10):
+            left_t, right_t = backend._step_drivetrain_values(-1.0, 0.0)
         assert backend._current_left_val == -1.0
         assert backend._current_right_val == 1.0
         assert left_t == backend.neutral_pulse_us - full_offset
         assert right_t == backend.neutral_pulse_us - full_offset
 
-        # 4. Verify system config update persists and synchronizes
+        # 4. Verify system config update persists and synchronizes through DrivetrainController
         updated = backend.update_system_config({"rover_max_speed_pct": 30})
         assert updated["rover_max_speed_pct"] == 30
         assert backend.max_speed_pct == 30

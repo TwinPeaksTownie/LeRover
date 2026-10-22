@@ -5,8 +5,10 @@ import logging
 import os
 import signal
 import sys
+import threading
 import time
 import urllib.request
+from typing import Optional
 import zmq
 
 logger = logging.getLogger("joycon.app")
@@ -77,8 +79,11 @@ class TeleopApp:
         self.neutral_sent = False
         self.b_press_time = 0.0
 
-        # Single-worker FIFO thread pool guarantees strict chronological command ordering
+        # Single-worker FIFO thread pool with latest-command mailbox for /motor/drive
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="joycon_post")
+        self._drive_mailbox_lock = threading.Lock()
+        self._pending_drive_payload: Optional[dict] = None
+        self._drive_flush_scheduled: bool = False
         self.prev_buttons: dict[str, bool] = {
             "b": False,
             "sr": False,
@@ -100,8 +105,26 @@ class TeleopApp:
             logger.debug("POST %s failed: %s", endpoint, e)
             return False
 
+    def _flush_drive_mailbox(self) -> None:
+        while True:
+            with self._drive_mailbox_lock:
+                payload = self._pending_drive_payload
+                self._pending_drive_payload = None
+                if payload is None:
+                    self._drive_flush_scheduled = False
+                    return
+            self._post_sync("/motor/drive", payload)
+
     def _post(self, endpoint: str, data: dict) -> None:
-        if self.executor is not None:
+        if self.executor is None:
+            return
+        if endpoint == "/motor/drive":
+            with self._drive_mailbox_lock:
+                self._pending_drive_payload = dict(data)
+                if not self._drive_flush_scheduled:
+                    self._drive_flush_scheduled = True
+                    self.executor.submit(self._flush_drive_mailbox)
+        else:
             self.executor.submit(self._post_sync, endpoint, data)
 
     def play_chime(self, event_name: str) -> None:

@@ -1,0 +1,285 @@
+import copy
+import json
+import logging
+import os
+import threading
+import time
+from typing import Optional, Dict, Any, Tuple
+
+try:
+    from pi4b.utils.math import apply_asymmetric_slew
+except ImportError:
+    from utils.math import apply_asymmetric_slew
+
+try:
+    import serial
+except ImportError:
+    serial = None
+
+logger = logging.getLogger("drivetrain")
+
+
+class DrivetrainController:
+    """
+    Standalone hardware controller for the Overlander-4 differential-drive wheels via Adafruit KB2040.
+    Owns wheel kinematics, linear steering trim, asymmetric slew cushioning, config persistence, and the 30 Hz serial loop.
+    """
+
+    def __init__(self, config_dir: str = "config"):
+        self.config_dir = config_dir
+        self.rover_cfg_path = os.path.join(self.config_dir, "rover_config.json")
+        self.net_cfg_path = os.path.join(self.config_dir, "network_config.json")
+
+        self.rover_config = self._load_json(self.rover_cfg_path)
+        self.net_config = self._load_json(self.net_cfg_path)
+
+        # Hardware serial port settings
+        self.serial_port = self.net_config["hardware"]["rover_serial_port"]
+        self.baudrate = int(self.net_config["hardware"]["rover_baudrate"])
+
+        # PWM limits
+        self.neutral_pulse_us = int(self.rover_config["pwm"]["neutral_pulse_us"])
+        self.min_pulse_us = int(self.rover_config["pwm"]["min_pulse_us"])
+        self.max_pulse_us = int(self.rover_config["pwm"]["max_pulse_us"])
+        self.max_pulse_offset = int(self.rover_config["pwm"]["max_pulse_offset"])
+        self.max_speed_pct = int(self.rover_config["pwm"]["max_speed_pct"])
+
+        # Control & Slew parameters
+        self.command_timeout_sec = float(self.rover_config["control"]["command_timeout_sec"])
+        self.accel_time_sec = float(self.rover_config["control"]["accel_time_sec"])
+        self.decel_time_sec = float(self.rover_config["control"]["decel_time_sec"])
+        self.steering_trim = float(self.rover_config["control"]["steering_trim"])
+        self.speed_step_pct = int(self.rover_config["control"]["speed_step_pct"])
+        self.min_speed_pct = int(self.rover_config["control"]["min_speed_pct"])
+        self.max_speed_pct_limit = int(self.rover_config["control"]["max_speed_pct_limit"])
+        self.loop_rate_hz = float(self.rover_config["control"]["loop_rate_hz"])
+
+        # Serial hardware interface settings
+        self.assert_dtr = bool(self.rover_config["hardware_interface"]["assert_dtr"])
+        self.assert_rts = bool(self.rover_config["hardware_interface"]["assert_rts"])
+        self.serial_timeout = float(self.rover_config["hardware_interface"]["serial_timeout_sec"])
+        self.write_timeout = float(self.rover_config["hardware_interface"]["write_timeout_sec"])
+        self.max_consecutive_write_failures = int(self.rover_config["hardware_interface"]["max_consecutive_write_failures"])
+
+        # Live Drivetrain State
+        self._target_x: float = 0.0
+        self._target_y: float = 0.0
+        self._last_drive_update: float = 0.0
+        self._current_left_val: float = 0.0
+        self._current_right_val: float = 0.0
+        self.telemetry: Dict[str, Any] = {
+            "mode": "DISCONNECTED",
+            "left_out": self.neutral_pulse_us,
+            "right_out": self.neutral_pulse_us,
+        }
+
+        # Isolated locks: _lock for fast in-memory state, _save_lock for SD card persistence
+        self._lock = threading.RLock()
+        self._save_lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def _load_json(self, path: str) -> dict:
+        if not os.path.exists(path):
+            raise KeyError(f"Missing config file: {path}")
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    def _save_json_atomic(self, path: str, data: dict) -> None:
+        with self._save_lock:
+            tmp_path = path + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+                f.write("\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, path)
+
+    def start(self) -> None:
+        self._stop_event.clear()
+        if not (self._thread and self._thread.is_alive()):
+            self._thread = threading.Thread(target=self._loop, daemon=True, name="DrivetrainLoop")
+            self._thread.start()
+            logger.info("Started Drivetrain hardware loop on %s", self.serial_port)
+
+    def stop(self) -> None:
+        with self._lock:
+            self._target_x = 0.0
+            self._target_y = 0.0
+            self._last_drive_update = time.time()
+        self._stop_event.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+
+    def emergency_stop(self) -> None:
+        with self._lock:
+            self._target_x = 0.0
+            self._target_y = 0.0
+            self._current_left_val = 0.0
+            self._current_right_val = 0.0
+            self.telemetry["left_out"] = self.neutral_pulse_us
+            self.telemetry["right_out"] = self.neutral_pulse_us
+        logger.critical("EMERGENCY STOP on Drivetrain! Clamped to neutral.")
+
+    def set_max_speed_pct(self, val: float) -> int:
+        with self._lock:
+            clamped = int(round(float(val)))
+            self.max_speed_pct = max(self.min_speed_pct, min(self.max_speed_pct_limit, clamped))
+            self.max_pulse_offset = int(round((self.max_pulse_us - self.neutral_pulse_us) * (self.max_speed_pct / 100.0)))
+            self.rover_config["pwm"]["max_speed_pct"] = self.max_speed_pct
+            self.rover_config["pwm"]["max_pulse_offset"] = self.max_pulse_offset
+            snapshot = copy.deepcopy(self.rover_config)
+            new_speed = self.max_speed_pct
+        self._save_json_atomic(self.rover_cfg_path, snapshot)
+        return new_speed
+
+    def change_speed_limit(self, delta: int) -> int:
+        with self._lock:
+            target_pct = self.max_speed_pct + int(delta)
+        return self.set_max_speed_pct(target_pct)
+
+    def set_drive(self, x: float, y: float) -> None:
+        x_clamped = max(-1.0, min(1.0, float(x)))
+        y_clamped = max(-1.0, min(1.0, float(y)))
+        with self._lock:
+            self._target_x = x_clamped
+            self._target_y = y_clamped
+            self._last_drive_update = time.time()
+
+    def step_values(self, x: float, y: float) -> Tuple[int, int]:
+        """Advances the linear drivetrain slew ramp by one control cycle while preserving mechanical steering trim."""
+        with self._lock:
+            trim = self.steering_trim
+            accel_time = self.accel_time_sec
+            decel_time = self.decel_time_sec
+            loop_hz = max(1.0, self.loop_rate_hz)
+            active_offset = int(round((self.max_pulse_us - self.neutral_pulse_us) * (self.max_speed_pct / 100.0)))
+
+            throttle = float(y)
+            steering = float(x) + (trim * throttle)
+            target_left = max(-1.0, min(1.0, throttle + steering))
+            target_right = max(-1.0, min(1.0, throttle - steering))
+
+            accel_step = (1.0 / (accel_time * loop_hz)) if accel_time > 0.0 else 1.0
+            decel_step = (1.0 / (decel_time * loop_hz)) if decel_time > 0.0 else 1.0
+
+            self._current_left_val = apply_asymmetric_slew(
+                self._current_left_val, target_left, accel_step, decel_step
+            )
+            self._current_right_val = apply_asymmetric_slew(
+                self._current_right_val, target_right, accel_step, decel_step
+            )
+
+            left_pulse = self.neutral_pulse_us + int(round(self._current_left_val * active_offset))
+            right_pulse = self.neutral_pulse_us - int(round(self._current_right_val * active_offset))
+
+            left_pulse = max(self.min_pulse_us, min(self.max_pulse_us, left_pulse))
+            right_pulse = max(self.min_pulse_us, min(self.max_pulse_us, right_pulse))
+            return left_pulse, right_pulse
+
+    def get_telemetry(self) -> Dict[str, Any]:
+        with self._lock:
+            data = dict(self.telemetry)
+            data["target_x"] = self._target_x
+            data["target_y"] = self._target_y
+            data["current_left_val"] = round(self._current_left_val, 4)
+            data["current_right_val"] = round(self._current_right_val, 4)
+            data["max_speed_pct"] = self.max_speed_pct
+            data["connected"] = (data["mode"] == "CONNECTED")
+            return data
+
+    def _loop(self) -> None:
+        ser = None
+        consecutive_write_failures = 0
+
+        while not self._stop_event.is_set():
+            if ser is None:
+                try:
+                    if serial is None:
+                        raise ImportError("pyserial is not installed")
+                    ser = serial.Serial(
+                        self.serial_port,
+                        self.baudrate,
+                        timeout=self.serial_timeout,
+                        write_timeout=self.write_timeout,
+                    )
+                    ser.dtr = self.assert_dtr
+                    if self.assert_rts:
+                        ser.rts = True
+                    # Allow USB CDC ACM line state handshake to settle
+                    time.sleep(0.3)
+                    if hasattr(ser, "reset_input_buffer"):
+                        ser.reset_input_buffer()
+                    if hasattr(ser, "reset_output_buffer"):
+                        ser.reset_output_buffer()
+                    consecutive_write_failures = 0
+                    with self._lock:
+                        self.telemetry["mode"] = "CONNECTED"
+                    logger.info("Successfully opened Drivetrain port %s", self.serial_port)
+                except Exception as e:
+                    logger.warning("Failed to open Drivetrain port %s: %s", self.serial_port, e)
+                    with self._lock:
+                        self.telemetry["mode"] = "DISCONNECTED"
+                    time.sleep(1.0)
+                if ser is None:
+                    continue
+
+            loop_start = time.time()
+            now = loop_start
+
+            with self._lock:
+                if (now - self._last_drive_update) > self.command_timeout_sec:
+                    self._target_x = 0.0
+                    self._target_y = 0.0
+                x = self._target_x
+                y = self._target_y
+
+            left_pulse, right_pulse = self.step_values(x, y)
+            cmd_str = f"CMD:{left_pulse},{right_pulse},{self.neutral_pulse_us},0\n"
+
+            with self._lock:
+                self.telemetry["left_out"] = left_pulse
+                self.telemetry["right_out"] = right_pulse
+
+            if ser and ser.is_open:
+                try:
+                    if hasattr(ser, "in_waiting") and ser.in_waiting > 0:
+                        _ = ser.read(ser.in_waiting)
+                    ser.write(cmd_str.encode("utf-8"))
+                    consecutive_write_failures = 0
+                except Exception as e:
+                    consecutive_write_failures += 1
+                    logger.warning(
+                        "Serial write error (%d/%d): %s",
+                        consecutive_write_failures,
+                        self.max_consecutive_write_failures,
+                        e,
+                    )
+                    try:
+                        if hasattr(ser, "reset_output_buffer"):
+                            ser.reset_output_buffer()
+                    except Exception as e_rst:
+                        logger.debug("Serial reset_output_buffer exception: %s", e_rst)
+                    if consecutive_write_failures >= self.max_consecutive_write_failures:
+                        logger.error("Too many consecutive write failures (%d). Reconnecting port.", consecutive_write_failures)
+                        try:
+                            ser.close()
+                        except Exception as e_close:
+                            logger.debug("Serial close exception: %s", e_close)
+                        ser = None
+                        with self._lock:
+                            self.telemetry["mode"] = "DISCONNECTED"
+
+            elapsed = time.time() - loop_start
+            sleep_time = max(0.005, (1.0 / max(1.0, self.loop_rate_hz)) - elapsed)
+            time.sleep(sleep_time)
+
+        if ser and ser.is_open:
+            neutral_cmd = f"CMD:{self.neutral_pulse_us},{self.neutral_pulse_us},{self.neutral_pulse_us},0\n"
+            try:
+                ser.write(neutral_cmd.encode("utf-8"))
+                ser.flush()
+            except Exception as e_stop:
+                logger.warning("Failed to write neutral stop on Drivetrain shutdown: %s", e_stop)
+            finally:
+                ser.close()
