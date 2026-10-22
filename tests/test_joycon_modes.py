@@ -161,9 +161,45 @@ def test_backend_runaway_reset_and_gantry_limits():
         backend.sync_gantry_position(orig_gantry_pos)
 
 
+def test_drivetrain_slew_and_config_sync():
+    backend = RobotBackend(config_dir=os.path.join(REPO_ROOT, "config"))
+    orig_speed = backend.max_speed_pct
+    try:
+        # 1. Verify single R click frame gently ramps via apply_asymmetric_slew instead of jumping to full pulse offset
+        left_p, right_p = backend._step_drivetrain_values(0.0, 1.0)
+        full_offset = int((backend.max_pulse_us - backend.neutral_pulse_us) * (backend.max_speed_pct / 100.0))
+        assert 0 < (left_p - backend.neutral_pulse_us) < full_offset
+        assert 0 < (backend.neutral_pulse_us - right_p) < full_offset
+
+        # 2. Verify releasing to 0.0 smoothly decelerates rather than snapping in 1 frame from full speed
+        backend._current_left_val = 1.0
+        backend._current_right_val = 1.0
+        left_dec, right_dec = backend._step_drivetrain_values(0.0, 0.0)
+        assert 0.0 < backend._current_left_val < 1.0
+        assert 0.0 < backend._current_right_val < 1.0
+        assert left_dec > backend.neutral_pulse_us
+        assert right_dec < backend.neutral_pulse_us
+
+        # 3. Verify stationary turn scales by turn_scale and ramps smoothly
+        backend._current_left_val = 0.0
+        backend._current_right_val = 0.0
+        backend._step_drivetrain_values(-1.0, 0.0)
+        assert backend._current_left_val < 0.0
+        assert backend._current_right_val > 0.0
+        assert abs(backend._current_left_val) <= backend.turn_scale
+
+        # 4. Verify system config update persists and synchronizes
+        updated = backend.update_system_config({"rover_max_speed_pct": 30})
+        assert updated["rover_max_speed_pct"] == 30
+        assert backend.max_speed_pct == 30
+    finally:
+        backend.update_system_config({"rover_max_speed_pct": orig_speed})
+
+
 if __name__ == "__main__":
     test_driver_clamps_stick_to_zero_until_calibrated()
     test_recalibration_has_no_double_offset()
     test_aux_mode_gantry_discrete_step_no_midstep_halt()
     test_backend_runaway_reset_and_gantry_limits()
+    test_drivetrain_slew_and_config_sync()
     print("ALL TESTS PASSED")

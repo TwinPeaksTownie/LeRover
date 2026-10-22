@@ -120,3 +120,42 @@ async def sync_position(cmd: SyncPositionRequest, request: Request):
         success = backend.set_servo_target(cmd.id, norm)
         return {"status": "ok" if success else "error", "normalized": norm}
 
+
+class SetConfigRequest(BaseModel):
+    volume_pct: Optional[int] = None
+    rover_max_speed_pct: Optional[int] = None
+    arm_speed_sec: Optional[float] = None
+    clack_threshold: Optional[int] = None
+
+
+@router.get("/config")
+async def get_config(request: Request):
+    backend = request.app.state.backend
+    return {
+        "status": "ok",
+        "config": backend.get_system_config(),
+        "config_limits": backend.get_config_limits(),
+    }
+
+
+@router.post("/set_config")
+async def set_config(cmd: SetConfigRequest, request: Request):
+    backend = request.app.state.backend
+    updates = {}
+    if cmd.volume_pct is not None:
+        updates["volume_pct"] = cmd.volume_pct
+    if cmd.rover_max_speed_pct is not None:
+        updates["rover_max_speed_pct"] = cmd.rover_max_speed_pct
+    if cmd.arm_speed_sec is not None:
+        updates["arm_speed_sec"] = cmd.arm_speed_sec
+    if cmd.clack_threshold is not None:
+        updates["clack_threshold"] = cmd.clack_threshold
+
+    updated_cfg = backend.update_system_config(updates)
+    return {
+        "status": "ok",
+        "config": updated_cfg,
+        "config_limits": backend.get_config_limits(),
+    }
+
+

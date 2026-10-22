@@ -1,9 +1,15 @@
 import json
 import logging
 import os
+import subprocess
 import threading
 import time
 from typing import Optional, Dict, Any, List, Tuple
+
+try:
+    from pi4b.utils.math import apply_asymmetric_slew
+except ImportError:
+    from utils.math import apply_asymmetric_slew
 
 try:
     import serial
@@ -48,10 +54,19 @@ class RobotBackend:
         self.rover_cfg_path = os.path.join(self.config_dir, "rover_config.json")
         self.net_cfg_path = os.path.join(self.config_dir, "network_config.json")
         self.follower_cfg_path = os.path.join(self.config_dir, "follower.json")
+        self.audio_cfg_path = os.path.join(self.config_dir, "audio_files.json")
+        self.preset_cfg_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "apps",
+            "preset_app",
+            "config.json",
+        )
         
         self.rover_config = self._load_json(self.rover_cfg_path)
         self.net_config = self._load_json(self.net_cfg_path)
         self.follower_config = self._load_json(self.follower_cfg_path)
+        self.audio_config = self._load_json(self.audio_cfg_path)
+        self.preset_config = self._load_json(self.preset_cfg_path)
         
         # Dynamic motor ID to name mapping from follower.json
         self.motor_id_to_name: Dict[int, str] = {
@@ -65,6 +80,7 @@ class RobotBackend:
         self.min_coordinated_speed = int(motion_defs["min_coordinated_speed"])
         self.max_coordinated_speed = int(motion_defs["max_coordinated_speed"])
         self.min_step_duration_sec = float(motion_defs["min_step_duration_sec"])
+        self.max_step_duration_sec = float(motion_defs["max_step_duration_sec"])
         self.transition_pose_name = str(motion_defs["transition_pose"])
         self.transition_duration_sec = float(motion_defs["transition_duration_sec"])
         self.poses: Dict[str, Dict[int, float]] = {
@@ -95,13 +111,26 @@ class RobotBackend:
         self.max_pulse_us = int(self.rover_config["pwm"]["max_pulse_us"])
         self.max_pulse_offset = int(self.rover_config["pwm"]["max_pulse_offset"])
         self.max_speed_pct = int(self.rover_config["pwm"]["max_speed_pct"])
+        self.speed_step_pct = int(self.rover_config["control"]["speed_step_pct"])
         self.min_speed_pct = int(self.rover_config["control"]["min_speed_pct"])
         self.max_speed_pct_limit = int(self.rover_config["control"]["max_speed_pct_limit"])
         self.accel_time_sec = float(self.rover_config["control"]["accel_time_sec"])
         self.decel_time_sec = float(self.rover_config["control"]["decel_time_sec"])
         self.command_timeout_sec = float(self.rover_config["control"]["command_timeout_sec"])
         self.steering_trim = float(self.rover_config["control"]["steering_trim"])
+        self.turn_scale = float(self.rover_config["control"]["turn_scale"])
         self.loop_rate_hz = float(self.rover_config["control"]["loop_rate_hz"])
+
+        # Audio and Acoustic Sensitivity limits
+        vol_cfg = self.audio_config["volume"]
+        self.volume_pct = int(vol_cfg["volume_pct"])
+        self.min_volume_pct = int(vol_cfg["min_volume_pct"])
+        self.max_volume_pct = int(vol_cfg["max_volume_pct"])
+
+        clack_cfg = self.preset_config["clack_detector"]
+        self.clack_threshold = int(clack_cfg["peak_threshold"])
+        self.min_clack_threshold = int(clack_cfg["min_peak_threshold"])
+        self.max_clack_threshold = int(clack_cfg["max_peak_threshold"])
         
         # Drivetrain Hardware limits
         self.assert_dtr = bool(self.rover_config["hardware_interface"]["assert_dtr"])
@@ -291,6 +320,97 @@ class RobotBackend:
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
 
+    def _save_json_atomic(self, path: str, data: dict) -> None:
+        tmp_path = path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+
+    def _apply_system_volume(self, volume_pct: int) -> None:
+        if os.name == "nt":
+            return
+        try:
+            env = dict(os.environ)
+            env["XDG_RUNTIME_DIR"] = "/run/user/1000"
+            env["PULSE_SERVER"] = "unix:/run/user/1000/pulse/native"
+            subprocess.Popen(
+                ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{int(volume_pct)}%"],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception as e:
+            logger.warning("Failed to apply PulseAudio sink volume: %s", e)
+
+    def get_system_config(self) -> dict:
+        with self._lock:
+            return {
+                "volume_pct": self.volume_pct,
+                "rover_max_speed_pct": self.max_speed_pct,
+                "arm_speed_sec": self.transition_duration_sec,
+                "clack_threshold": self.clack_threshold,
+                "config_step_pct": self.speed_step_pct,
+            }
+
+    def get_config_limits(self) -> dict:
+        with self._lock:
+            return {
+                "volume_pct": {
+                    "min": self.min_volume_pct,
+                    "max": self.max_volume_pct,
+                    "is_percentage": True,
+                },
+                "rover_max_speed_pct": {
+                    "min": self.min_speed_pct,
+                    "max": self.max_speed_pct_limit,
+                    "is_percentage": True,
+                },
+                "arm_speed_sec": {
+                    "min": self.min_step_duration_sec,
+                    "max": self.max_step_duration_sec,
+                    "is_percentage": False,
+                },
+                "clack_threshold": {
+                    "min": self.min_clack_threshold,
+                    "max": self.max_clack_threshold,
+                    "is_percentage": False,
+                },
+            }
+
+    def update_system_config(self, updates: dict) -> dict:
+        with self._lock:
+            if "rover_max_speed_pct" in updates and updates["rover_max_speed_pct"] is not None:
+                val = int(round(float(updates["rover_max_speed_pct"])))
+                self.max_speed_pct = max(self.min_speed_pct, min(self.max_speed_pct_limit, val))
+                self.max_pulse_offset = int(round((self.max_pulse_us - self.neutral_pulse_us) * (self.max_speed_pct / 100.0)))
+                self.rover_config["pwm"]["max_speed_pct"] = self.max_speed_pct
+                self.rover_config["pwm"]["max_pulse_offset"] = self.max_pulse_offset
+                self._save_json_atomic(self.rover_cfg_path, self.rover_config)
+
+            if "arm_speed_sec" in updates and updates["arm_speed_sec"] is not None:
+                val_f = round(float(updates["arm_speed_sec"]), 2)
+                self.transition_duration_sec = max(self.min_step_duration_sec, min(self.max_step_duration_sec, val_f))
+                self.follower_config["motion_defaults"]["transition_duration_sec"] = self.transition_duration_sec
+                self._save_json_atomic(self.follower_cfg_path, self.follower_config)
+
+            if "volume_pct" in updates and updates["volume_pct"] is not None:
+                val_v = int(round(float(updates["volume_pct"])))
+                self.volume_pct = max(self.min_volume_pct, min(self.max_volume_pct, val_v))
+                self.audio_config["volume"]["volume_pct"] = self.volume_pct
+                self._save_json_atomic(self.audio_cfg_path, self.audio_config)
+                self._apply_system_volume(self.volume_pct)
+
+            if "clack_threshold" in updates and updates["clack_threshold"] is not None:
+                val_c = int(round(float(updates["clack_threshold"])))
+                self.clack_threshold = max(self.min_clack_threshold, min(self.max_clack_threshold, val_c))
+                self.preset_config["clack_detector"]["peak_threshold"] = self.clack_threshold
+                self._save_json_atomic(self.preset_cfg_path, self.preset_config)
+
+            return self.get_system_config()
+
     def start(self) -> None:
         self._stop_event.clear()
         
@@ -360,7 +480,11 @@ class RobotBackend:
 
     def change_speed_limit(self, delta: int) -> int:
         with self._lock:
-            self.max_speed_pct = max(max(10, self.min_speed_pct), min(self.max_speed_pct_limit, self.max_speed_pct + delta))
+            self.max_speed_pct = max(self.min_speed_pct, min(self.max_speed_pct_limit, self.max_speed_pct + int(delta)))
+            self.max_pulse_offset = int(round((self.max_pulse_us - self.neutral_pulse_us) * (self.max_speed_pct / 100.0)))
+            self.rover_config["pwm"]["max_speed_pct"] = self.max_speed_pct
+            self.rover_config["pwm"]["max_pulse_offset"] = self.max_pulse_offset
+            self._save_json_atomic(self.rover_cfg_path, self.rover_config)
             return self.max_speed_pct
 
     def set_drive(self, x: float, y: float) -> None:
@@ -373,12 +497,49 @@ class RobotBackend:
             if x_clamped == 0.0 and y_clamped == 0.0 and self.runaway_triggered:
                 self.reset_runaway()
 
+    def _step_drivetrain_values(self, x: float, y: float) -> Tuple[int, int]:
+        """Advances the drivetrain asymmetric slew ramp by one control cycle and returns (left_pulse, right_pulse)."""
+        with self._lock:
+            trim = self.steering_trim
+            turn_scale = self.turn_scale
+            accel_time = self.accel_time_sec
+            decel_time = self.decel_time_sec
+            loop_hz = self.loop_rate_hz
+            active_offset = int((self.max_pulse_us - self.neutral_pulse_us) * (self.max_speed_pct / 100.0))
+
+            throttle = y
+            steering = (x * turn_scale) + (trim * throttle)
+            target_left = max(-1.0, min(1.0, throttle + steering))
+            target_right = max(-1.0, min(1.0, throttle - steering))
+
+            accel_step = (1.0 / (accel_time * loop_hz)) if accel_time > 0.0 else 1.0
+            decel_step = (1.0 / (decel_time * loop_hz)) if decel_time > 0.0 else 1.0
+
+            self._current_left_val = apply_asymmetric_slew(
+                self._current_left_val, target_left, accel_step, decel_step
+            )
+            self._current_right_val = apply_asymmetric_slew(
+                self._current_right_val, target_right, accel_step, decel_step
+            )
+
+            left_pulse = self.neutral_pulse_us + int(round(self._current_left_val * active_offset))
+            right_pulse = self.neutral_pulse_us - int(round(self._current_right_val * active_offset))
+
+            left_pulse = max(self.min_pulse_us, min(self.max_pulse_us, left_pulse))
+            right_pulse = max(self.min_pulse_us, min(self.max_pulse_us, right_pulse))
+            return left_pulse, right_pulse
+
     def get_drivetrain_telemetry(self) -> dict:
         with self._lock:
             data = dict(self.drivetrain_telemetry)
             data["target_x"] = self._target_x
             data["target_y"] = self._target_y
+            data["current_left_val"] = round(self._current_left_val, 4)
+            data["current_right_val"] = round(self._current_right_val, 4)
             data["max_speed_pct"] = self.max_speed_pct
+            data["accel_time_sec"] = self.accel_time_sec
+            data["decel_time_sec"] = self.decel_time_sec
+            data["turn_scale"] = self.turn_scale
             data["connected"] = (data["mode"] == "CONNECTED")
             return data
 
@@ -426,24 +587,8 @@ class RobotBackend:
                     self._target_y = 0.0
                 x = self._target_x
                 y = self._target_y
-                trim = self.steering_trim
-                # Dynamically calculate pulse offset from current max_speed_pct
-                active_offset = int((self.max_pulse_us - self.neutral_pulse_us) * (self.max_speed_pct / 100.0))
 
-            throttle = y
-            steering = x + (trim * throttle)
-            target_left = max(-1.0, min(1.0, throttle + steering))
-            target_right = max(-1.0, min(1.0, throttle - steering))
-
-            # Direct 1-to-1 drive output (purged bloatware slew limiter)
-            self._current_left_val = target_left
-            self._current_right_val = target_right
-            
-            left_pulse = self.neutral_pulse_us + int(self._current_left_val * active_offset)
-            right_pulse = self.neutral_pulse_us - int(self._current_right_val * active_offset)
-            
-            left_pulse = max(self.min_pulse_us, min(self.max_pulse_us, left_pulse))
-            right_pulse = max(self.min_pulse_us, min(self.max_pulse_us, right_pulse))
+            left_pulse, right_pulse = self._step_drivetrain_values(x, y)
 
             is_active_non_neutral = (abs(left_pulse - self.neutral_pulse_us) > self.neutral_deadband_us or
                                      abs(right_pulse - self.neutral_pulse_us) > self.neutral_deadband_us)

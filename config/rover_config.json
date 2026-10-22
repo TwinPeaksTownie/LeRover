@@ -3,16 +3,17 @@
     "neutral_pulse_us": 1500,
     "min_pulse_us": 1000,
     "max_pulse_us": 2000,
-    "max_pulse_offset": 175,
-    "max_speed_pct": 35
+    "max_pulse_offset": 125,
+    "max_speed_pct": 25
   },
   "control": {
-    "command_timeout_sec": 0.30,
+    "command_timeout_sec": 0.3,
     "accel_time_sec": 2.0,
-    "decel_time_sec": 0.5,
+    "decel_time_sec": 0.6,
     "steering_trim": 0.05,
+    "turn_scale": 0.6,
     "speed_step_pct": 5,
-    "min_speed_pct": 0,
+    "min_speed_pct": 10,
     "max_speed_pct_limit": 100,
     "loop_rate_hz": 15
   },

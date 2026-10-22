@@ -454,6 +454,18 @@ export function applyConfig(key, val) {
     updateConfigKey(key, val);
     ui.updateConfigUI();
     api.sendSetConfig({ [key]: val })
+        .then(r => {
+            if (!r.ok) {
+                throw new Error(`HTTP ${r.status}`);
+            }
+            return r.json();
+        })
+        .then(data => {
+            if (data && data.config && data.config[key] !== undefined) {
+                updateConfigKey(key, data.config[key]);
+                ui.updateConfigUI();
+            }
+        })
         .catch(() => {
             updateConfigKey(key, prevVal);
             ui.updateConfigUI();

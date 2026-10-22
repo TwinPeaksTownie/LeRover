@@ -75,6 +75,7 @@
     "min_coordinated_speed": 150,
     "max_coordinated_speed": 3400,
     "min_step_duration_sec": 0.25,
+    "max_step_duration_sec": 3.0,
     "transition_pose": "sit",
     "transition_duration_sec": 1.5
   },

@@ -1,4 +1,9 @@
 {
+  "volume": {
+    "volume_pct": 100,
+    "min_volume_pct": 0,
+    "max_volume_pct": 150
+  },
   "events": {
     "device_connect": {
       "file": "smw_coin.wav",

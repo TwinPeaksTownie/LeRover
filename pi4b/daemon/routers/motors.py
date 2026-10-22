@@ -142,10 +142,16 @@ async def get_telemetry(request: Request):
     drivetrain_connected = bool(d_tel["connected"])
     servos_powered = bool(s_tel["active"] and bus_volt is not None and bus_volt >= 10.5)
     robot_ready = bool(drivetrain_connected and servos_powered)
+    pogo_connected = bool(
+        servos_powered
+        and all(s_tel["servos"][sid]["connected"] for sid in range(1, 7))
+    )
 
     hardware_telemetry = {
         "drivetrain": d_tel,
-        "servos": s_tel
+        "servos": s_tel,
+        "bus_voltage": bus_volt if bus_volt is not None else 0.0,
+        "pogo_connected": pogo_connected,
     }
 
     bb_status = None
@@ -154,6 +160,7 @@ async def get_telemetry(request: Request):
 
     return {
         "backend_online": True,
+        "daemon_running": True,
         "robot_ready": robot_ready,
         "bus_voltage": bus_volt if bus_volt is not None else 0.0,
         "drivetrain_connected": drivetrain_connected,
@@ -161,6 +168,8 @@ async def get_telemetry(request: Request):
         "vosk_ready": getattr(request.app.state, "vosk_ready", False),
         "power": power,
         "hardware_telemetry": hardware_telemetry,
+        "config": backend.get_system_config(),
+        "config_limits": backend.get_config_limits(),
         "active_app": request.app.state.app_manager.active_app,
         "beat_bandit": bb_status,
     }
