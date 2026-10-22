@@ -153,32 +153,31 @@ def test_backend_gantry_and_pedestal_limits():
         backend.sync_gantry_position(orig_gantry_pos)
 
 
-def test_drivetrain_slew_and_config_sync():
+def test_drivetrain_direct_drive_and_config_sync():
     backend = RobotBackend(config_dir=os.path.join(REPO_ROOT, "config"))
     orig_speed = backend.max_speed_pct
     try:
-        # 1. Verify single R click frame gently ramps via apply_asymmetric_slew instead of jumping to full pulse offset
+        # 1. Verify single R click frame outputs direct 1-to-1 pulse offset immediately
         left_p, right_p = backend._step_drivetrain_values(0.0, 1.0)
         full_offset = int((backend.max_pulse_us - backend.neutral_pulse_us) * (backend.max_speed_pct / 100.0))
-        assert 0 < (left_p - backend.neutral_pulse_us) < full_offset
-        assert 0 < (backend.neutral_pulse_us - right_p) < full_offset
+        assert (left_p - backend.neutral_pulse_us) > 0
+        assert (backend.neutral_pulse_us - right_p) > 0
+        assert backend._current_left_val == min(1.0, 1.0 + backend.steering_trim)
+        assert backend._current_right_val == max(-1.0, 1.0 - backend.steering_trim)
 
-        # 2. Verify releasing to 0.0 smoothly decelerates rather than snapping in 1 frame from full speed
-        backend._current_left_val = 1.0
-        backend._current_right_val = 1.0
+        # 2. Verify releasing to 0.0 snaps directly to neutral (1500 us) in 1 frame
         left_dec, right_dec = backend._step_drivetrain_values(0.0, 0.0)
-        assert 0.0 < backend._current_left_val < 1.0
-        assert 0.0 < backend._current_right_val < 1.0
-        assert left_dec > backend.neutral_pulse_us
-        assert right_dec < backend.neutral_pulse_us
+        assert backend._current_left_val == 0.0
+        assert backend._current_right_val == 0.0
+        assert left_dec == backend.neutral_pulse_us
+        assert right_dec == backend.neutral_pulse_us
 
-        # 3. Verify stationary turn scales by turn_scale and ramps smoothly
-        backend._current_left_val = 0.0
-        backend._current_right_val = 0.0
-        backend._step_drivetrain_values(-1.0, 0.0)
-        assert backend._current_left_val < 0.0
-        assert backend._current_right_val > 0.0
-        assert abs(backend._current_left_val) <= backend.turn_scale
+        # 3. Verify stationary turn commands full unscaled active_offset
+        left_t, right_t = backend._step_drivetrain_values(-1.0, 0.0)
+        assert backend._current_left_val == -1.0
+        assert backend._current_right_val == 1.0
+        assert left_t == backend.neutral_pulse_us - full_offset
+        assert right_t == backend.neutral_pulse_us - full_offset
 
         # 4. Verify system config update persists and synchronizes
         updated = backend.update_system_config({"rover_max_speed_pct": 30})
@@ -193,5 +192,5 @@ if __name__ == "__main__":
     test_recalibration_has_no_double_offset()
     test_aux_mode_gantry_discrete_step_no_midstep_halt()
     test_backend_gantry_and_pedestal_limits()
-    test_drivetrain_slew_and_config_sync()
+    test_drivetrain_direct_drive_and_config_sync()
     print("ALL TESTS PASSED")

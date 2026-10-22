@@ -7,11 +7,6 @@ import time
 from typing import Optional, Dict, Any, List, Tuple
 
 try:
-    from pi4b.utils.math import apply_asymmetric_slew
-except ImportError:
-    from utils.math import apply_asymmetric_slew
-
-try:
     import serial
 except ImportError:
     serial = None
@@ -114,11 +109,8 @@ class RobotBackend:
         self.speed_step_pct = int(self.rover_config["control"]["speed_step_pct"])
         self.min_speed_pct = int(self.rover_config["control"]["min_speed_pct"])
         self.max_speed_pct_limit = int(self.rover_config["control"]["max_speed_pct_limit"])
-        self.accel_time_sec = float(self.rover_config["control"]["accel_time_sec"])
-        self.decel_time_sec = float(self.rover_config["control"]["decel_time_sec"])
         self.command_timeout_sec = float(self.rover_config["control"]["command_timeout_sec"])
         self.steering_trim = float(self.rover_config["control"]["steering_trim"])
-        self.turn_scale = float(self.rover_config["control"]["turn_scale"])
         self.loop_rate_hz = float(self.rover_config["control"]["loop_rate_hz"])
 
         # Audio and Acoustic Sensitivity limits
@@ -472,29 +464,18 @@ class RobotBackend:
             self._last_drive_update = time.time()
 
     def _step_drivetrain_values(self, x: float, y: float) -> Tuple[int, int]:
-        """Advances the drivetrain asymmetric slew ramp by one control cycle and returns (left_pulse, right_pulse)."""
+        """Computes direct 1-to-1 drivetrain pulse widths (left_pulse, right_pulse) from normalized (x, y) inputs."""
         with self._lock:
             trim = self.steering_trim
-            turn_scale = self.turn_scale
-            accel_time = self.accel_time_sec
-            decel_time = self.decel_time_sec
-            loop_hz = self.loop_rate_hz
             active_offset = int((self.max_pulse_us - self.neutral_pulse_us) * (self.max_speed_pct / 100.0))
 
             throttle = y
-            steering = (x * turn_scale) + (trim * throttle)
+            steering = x + (trim * throttle)
             target_left = max(-1.0, min(1.0, throttle + steering))
             target_right = max(-1.0, min(1.0, throttle - steering))
 
-            accel_step = (1.0 / (accel_time * loop_hz)) if accel_time > 0.0 else 1.0
-            decel_step = (1.0 / (decel_time * loop_hz)) if decel_time > 0.0 else 1.0
-
-            self._current_left_val = apply_asymmetric_slew(
-                self._current_left_val, target_left, accel_step, decel_step
-            )
-            self._current_right_val = apply_asymmetric_slew(
-                self._current_right_val, target_right, accel_step, decel_step
-            )
+            self._current_left_val = target_left
+            self._current_right_val = target_right
 
             left_pulse = self.neutral_pulse_us + int(round(self._current_left_val * active_offset))
             right_pulse = self.neutral_pulse_us - int(round(self._current_right_val * active_offset))
@@ -511,9 +492,6 @@ class RobotBackend:
             data["current_left_val"] = round(self._current_left_val, 4)
             data["current_right_val"] = round(self._current_right_val, 4)
             data["max_speed_pct"] = self.max_speed_pct
-            data["accel_time_sec"] = self.accel_time_sec
-            data["decel_time_sec"] = self.decel_time_sec
-            data["turn_scale"] = self.turn_scale
             data["connected"] = (data["mode"] == "CONNECTED")
             return data
 
@@ -530,16 +508,17 @@ class RobotBackend:
                         self.drivetrain_serial_port,
                         self.drivetrain_baudrate,
                         timeout=self.serial_timeout,
-                        write_timeout=max(1.0, self.write_timeout)
+                        write_timeout=self.write_timeout
                     )
                     ser.dtr = self.assert_dtr
                     if self.assert_rts:
                         ser.rts = True
                     # CRITICAL: Allow USB CDC ACM line state handshake to settle
                     time.sleep(0.3)
-                    # Drain any stale startup bytes
-                    if hasattr(ser, 'in_waiting') and ser.in_waiting > 0:
-                        _ = ser.read(ser.in_waiting)
+                    if hasattr(ser, "reset_input_buffer"):
+                        ser.reset_input_buffer()
+                    if hasattr(ser, "reset_output_buffer"):
+                        ser.reset_output_buffer()
                     consecutive_write_failures = 0
                     with self._lock:
                         self.drivetrain_telemetry["mode"] = "CONNECTED"
@@ -576,11 +555,19 @@ class RobotBackend:
                         _ = ser.read(ser.in_waiting)
                     ser.write(cmd_str.encode('utf-8'))
                     consecutive_write_failures = 0
-                except (serial.SerialTimeoutException if serial else TimeoutError, TimeoutError) as te:
-                    logger.debug("Drivetrain serial write timeout (transient): %s", te)
                 except Exception as e:
                     consecutive_write_failures += 1
-                    logger.warning("Serial write error: %s", e)
+                    logger.warning(
+                        "Serial write error (%d/%d): %s",
+                        consecutive_write_failures,
+                        self.max_consecutive_write_failures,
+                        e,
+                    )
+                    try:
+                        if hasattr(ser, "reset_output_buffer"):
+                            ser.reset_output_buffer()
+                    except Exception as e_rst:
+                        logger.debug("Serial reset_output_buffer exception: %s", e_rst)
                     if consecutive_write_failures >= self.max_consecutive_write_failures:
                         logger.error("Too many consecutive write failures (%d). Reconnecting port.", consecutive_write_failures)
                         try:
@@ -588,6 +575,8 @@ class RobotBackend:
                         except Exception as e_close:
                             logger.debug("Serial close exception: %s", e_close)
                         ser = None
+                        with self._lock:
+                            self.drivetrain_telemetry["mode"] = "DISCONNECTED"
 
             elapsed = time.time() - loop_start
             sleep_time = max(0.005, (1.0 / self.loop_rate_hz) - elapsed)
@@ -598,6 +587,8 @@ class RobotBackend:
             try:
                 ser.write(neutral_cmd.encode('utf-8'))
                 ser.flush()
+            except Exception as e_stop:
+                logger.warning("Failed to write neutral stop on Drivetrain shutdown: %s", e_stop)
             finally:
                 ser.close()
 
