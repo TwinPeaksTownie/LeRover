@@ -53,8 +53,8 @@ async def startup_event():
     def _startup_pose_worker(backend: RobotBackend) -> None:
         deadline = time.time() + 10.0
         while time.time() < deadline and not backend._stop_event.is_set():
-            if backend.servo_hardware_active and all(backend.servos[sid]["raw"] is not None for sid in range(1, 8)):
-                app.state.app_manager.move_to_transition_pose(backend.transition_pose_name)
+            if backend.feetech.servo_hardware_active and all(backend.feetech.servos[sid]["raw"] is not None for sid in range(1, 8)):
+                app.state.app_manager.move_to_transition_pose(backend.feetech.transition_pose_name)
                 break
             time.sleep(0.1)
 
