@@ -341,3 +341,11 @@ class RobotBackend:
     @_pedestal_motion_start_time.setter
     def _pedestal_motion_start_time(self, val: float) -> None:
         self.feetech._pedestal_motion_start_time = float(val)
+
+    @property
+    def _choreo_active(self) -> bool:
+        return self.feetech._choreo_active
+
+    @_choreo_active.setter
+    def _choreo_active(self, val: bool) -> None:
+        self.feetech._choreo_active = bool(val)

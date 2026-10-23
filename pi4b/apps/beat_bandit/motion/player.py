@@ -120,7 +120,7 @@ class ChoreographyPlayer:
     def stop(self) -> None:
         """Signals stop and waits for playback thread to return to neutral."""
         self._stop_event.set()
-        if self._thread and self._thread.is_alive():
+        if self._thread and self._thread.is_alive() and self._thread is not threading.current_thread():
             self._thread.join(timeout=3.5)
             if self._thread.is_alive():
                 logger.warning("Choreography player thread still alive after 3.5s join timeout!")
@@ -372,8 +372,8 @@ class ChoreographyPlayer:
 
                     neutral_pose = str(self.choreo["settings"]["neutral_pose"])
                     is_arch_block = (
-                        spine_block.get("pose_name") == "arch"
-                        or spine_block.get("mid_pose") == "arch"
+                        ("pose_name" in spine_block and spine_block["pose_name"] == "arch")
+                        or ("mid_pose" in spine_block and spine_block["mid_pose"] == "arch")
                     )
                     next_spine_block = next(
                         (b for b in spine_track if float(b["start_sec"]) >= b_et - 0.05 and b is not spine_block),
@@ -382,8 +382,8 @@ class ChoreographyPlayer:
                     next_is_arch = bool(
                         next_spine_block
                         and (
-                            next_spine_block.get("pose_name") == "arch"
-                            or next_spine_block.get("mid_pose") == "arch"
+                            ("pose_name" in next_spine_block and next_spine_block["pose_name"] == "arch")
+                            or ("mid_pose" in next_spine_block and next_spine_block["mid_pose"] == "arch")
                         )
                     )
                     lead_in_window = min(0.45, b_dur * 0.45)
@@ -628,14 +628,14 @@ class ChoreographyPlayer:
                     if hasattr(self.backend, "set_arm_torque"):
                         try:
                             self.backend.set_arm_torque(True)
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            logger.debug("Periodic arm torque assertion failed: %s", e)
                     if hasattr(self.backend, "set_aux_torque"):
                         try:
                             self.backend.set_aux_torque(7, True)
                             self.backend.set_aux_torque(8, True)
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            logger.debug("Periodic aux torque assertion failed: %s", e)
 
         except Exception as ex:
             logger.error(f"Error in choreography player: {ex}", exc_info=True)

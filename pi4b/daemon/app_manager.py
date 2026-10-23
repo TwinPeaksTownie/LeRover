@@ -265,7 +265,10 @@ class AppManager:
                 self.active_app = app_name
                 self.last_ping = now
                 return True
-            if self.active_app == app_name:
+            if self.active_app == app_name or (
+                app_name in ("beat_bandit", "beat_bandit_app")
+                and self.active_app in ("beat_bandit", "beat_bandit_app")
+            ):
                 self.last_ping = now
                 return True
             if priority >= 10:
@@ -280,7 +283,14 @@ class AppManager:
                 if app_name == "ALL":
                     self.active_app = None
                 return
-            if self.active_app == app_name or app_name == "ALL":
+            if (
+                self.active_app == app_name
+                or app_name == "ALL"
+                or (
+                    app_name in ("beat_bandit", "beat_bandit_app")
+                    and self.active_app in ("beat_bandit", "beat_bandit_app")
+                )
+            ):
                 self.active_app = None
 
     def has_control(self, app_name: str) -> bool:
@@ -292,6 +302,8 @@ class AppManager:
                     self.active_proc = None
                     self.active_app = None
                     return False
+                if app_name in ("beat_bandit", "beat_bandit_app"):
+                    return self.active_app in ("beat_bandit", "beat_bandit_app")
                 return self.active_app == app_name
 
             # In-process or ping-based apps: release lock if timeout expired
@@ -299,7 +311,10 @@ class AppManager:
                 logger.info(f"Active app '{self.active_app}' timed out without ping. Releasing lock.")
                 self.active_app = None
 
-            if self.active_app == app_name:
+            if self.active_app == app_name or (
+                app_name in ("beat_bandit", "beat_bandit_app")
+                and self.active_app in ("beat_bandit", "beat_bandit_app")
+            ):
                 return True
             if self.active_app is None and app_name in ("ui", "system", "manual"):
                 return True

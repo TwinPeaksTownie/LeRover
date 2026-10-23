@@ -243,8 +243,9 @@ class DrivetrainController:
 
             if ser and ser.is_open:
                 try:
-                    if hasattr(ser, "in_waiting") and ser.in_waiting > 0:
-                        _ = ser.read(ser.in_waiting)
+                    waiting = ser.in_waiting
+                    if waiting > 0:
+                        _ = ser.read(waiting)
                     ser.write(cmd_str.encode("utf-8"))
                     consecutive_write_failures = 0
                 except Exception as e:
@@ -255,20 +256,20 @@ class DrivetrainController:
                         self.max_consecutive_write_failures,
                         e,
                     )
-                    try:
-                        if hasattr(ser, "reset_output_buffer"):
-                            ser.reset_output_buffer()
-                    except Exception as e_rst:
-                        logger.debug("Serial reset_output_buffer exception: %s", e_rst)
                     if consecutive_write_failures >= self.max_consecutive_write_failures:
                         logger.error("Too many consecutive write failures (%d). Reconnecting port.", consecutive_write_failures)
                         try:
+                            if hasattr(ser, "reset_output_buffer"):
+                                ser.reset_output_buffer()
+                            ser.dtr = False
+                            ser.rts = False
                             ser.close()
                         except Exception as e_close:
                             logger.debug("Serial close exception: %s", e_close)
                         ser = None
                         with self._lock:
                             self.telemetry["mode"] = "DISCONNECTED"
+                        time.sleep(0.5)
 
             elapsed = time.time() - loop_start
             sleep_time = max(0.005, (1.0 / max(1.0, self.loop_rate_hz)) - elapsed)

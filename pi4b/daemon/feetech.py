@@ -324,7 +324,7 @@ class FeetechController:
                     continue
 
             try:
-                if (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving() or self.is_pedestal_moving():
+                if self._choreo_active or (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving() or self.is_pedestal_moving():
                     time.sleep(0.05)
                     continue
 
@@ -332,7 +332,7 @@ class FeetechController:
                 for sid in range(1, 9):
                     if self._stop_event.is_set():
                         break
-                    if (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving() or self.is_pedestal_moving():
+                    if self._choreo_active or (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving() or self.is_pedestal_moving():
                         break
                     with self._lock:
                         if not self.port_handler or not self.packet_handler:

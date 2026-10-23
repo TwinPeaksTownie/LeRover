@@ -41,7 +41,7 @@ async def start_app(req: AppStartRequest, request: Request):
     if ok and req.track_id and req.name in ("beat_bandit", "beat_bandit_app"):
         bb_app = get_beat_bandit_app(request)
         backend = request.app.state.backend
-        request.app.state.app_manager.request_control("beat_bandit", priority=10)
+        request.app.state.app_manager.request_control("beat_bandit_app", priority=10)
         bb_app.start_track_by_url_or_id(backend=backend, url_or_id=req.track_id)
     return {"status": "started" if ok else "failed", "app": req.name}
 

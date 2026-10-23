@@ -394,10 +394,15 @@ class BeatBanditApp(BaseApp):
         self.audio_client.start_playback()
 
     def _handle_player_finish(self) -> None:
+        self.player = None
         self.current_state = "IDLE"
         self.audio_client.stop_playback()
         if hasattr(self, "app_manager") and self.app_manager:
-            self.app_manager.release_control("beat_bandit")
+            if self.app_manager.active_app in ("beat_bandit", "beat_bandit_app"):
+                self.app_manager.stop_active_app(send_sigint=True, move_to_transition=True)
+                self.app_manager._play_chime("app_exit_idle")
+            else:
+                self.app_manager.release_control("beat_bandit_app")
 
     def _start_player_session(
         self,
@@ -458,7 +463,7 @@ class BeatBanditApp(BaseApp):
         self.audio_client.stop_playback()
         self.current_state = "IDLE"
         if release_control and hasattr(self, "app_manager") and self.app_manager:
-            self.app_manager.release_control("beat_bandit")
+            self.app_manager.release_control("beat_bandit_app")
 
     def stop_and_center(self, backend: RobotBackend) -> None:
         """Stops active choreography, halts audio on Pi 4B, and returns Servos 1-8 to Beat Bandit startup pose."""
