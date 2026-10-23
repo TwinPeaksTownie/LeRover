@@ -378,7 +378,7 @@ def _validate_candidate(item: Dict[str, Any]) -> Dict[str, Any]:
         webpage_url = str(item["webpage_url"])
 
     return {
-        "id": video_id,
+        "video_id": video_id,
         "title": title,
         "duration": duration_str,
         "duration_sec": dur_sec,
@@ -425,7 +425,7 @@ def fetch_search_candidates(query: str, limit: int = 4) -> List[Dict[str, Any]]:
             if not line.strip():
                 continue
             raw_item = json.loads(line)
-            candidates.append(normalize_candidate_payload(raw_item))
+            candidates.append(_validate_candidate(raw_item))
             if len(candidates) >= limit:
                 break
         return candidates

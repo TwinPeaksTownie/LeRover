@@ -98,7 +98,7 @@ def parse_intent(text: str) -> Dict[str, Any]:
             return {"intent": "POSTURE", "action": action, "raw": raw_clean}
 
     # 4. Download Song Intent (e.g. "download <title> by <artist>" or "get <title> by <artist>")
-    dl_match = re.match(r"^(?:download|fetch|get|learn)\s+(.+?)\s+by\s+(.+)$", raw_clean)
+    dl_match = re.match(r"^(?:download|fetch|get|learn)\s+(.+?)\s+(?:by|from)\s+(.+)$", raw_clean)
     if dl_match:
         title = dl_match.group(1).strip()
         artist = dl_match.group(2).strip()

@@ -21,74 +21,6 @@ _IP_CACHE: Dict[str, Tuple[str, float]] = {}
 CACHE_TTL_SEC: float = 2.5
 _HOTSPOT_CACHE: Optional[Tuple[bool, float]] = None
 
-DEFAULT_CONFIG: Dict[str, Any] = {
-    "topology_mode": "STANDALONE_PI4B",
-    "endpoints": {
-        "master_backend": {
-            "host": "127.0.0.1",
-            "port": 8085
-        },
-        "touch_ui": {
-            "host": "127.0.0.1",
-            "port": 8082
-        },
-        "mac_teleop": {
-            "host": "192.168.0.149",
-            "port": 8086
-        },
-        "voice_bridge": {
-            "host": "192.168.0.194",
-            "port": 8058
-        }
-    },
-    "hardware": {
-        "serial_port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5B41532189-if00",
-        "baudrate": 1000000,
-        "rover_serial_port": "/dev/serial/by-id/usb-Adafruit_KB2040_DF643CF013303739-if00",
-        "rover_baudrate": 115200,
-        "serial_retry_attempts": 3,
-        "reconnect_timeout_sec": 1.5,
-        "bus_reconnect_max_attempts": 5,
-        "bus_reconnect_backoff_sec": 0.25
-    },
-    "direct_ethernet": {
-        "pi4b_ip": "10.0.0.2",
-        "subnet": "10.0.0.0/24"
-    },
-    "wifi_defaults": {
-        "pi4b_ip": "192.168.0.86",
-        "mac_ip": "192.168.0.149",
-        "pc_ip": "192.168.0.194",
-        "pi4b_host": "raspberrypi.local",
-        "mac_host": "mac-mini.local",
-        "pc_host": "workstation.local"
-    },
-    "ports": {
-        "pi4b_http": 8082,
-        "pi4b_video": 8083,
-        "pi4b_audio_udp": 5004,
-        "mac_http": 8086,
-        "voice_bridge_http": 8058,
-        "teleop_zmq": 5555,
-        "teleop_zmq_heartbeat": 5556
-    },
-    "wifi_modes": {
-        "priority_list": [
-            {"mode_name": "IPHONE_HOTSPOT", "ssid": "iPhone", "psk": "YOUR_IPHONE_HOTSPOT_PASSWORD", "max_retries": 2, "retry_delay_sec": 5, "is_cloud_enabled": True},
-            {"mode_name": "HOME_WIFI", "ssid": "YOUR_HOME_WIFI_SSID", "psk": "YOUR_HOME_WIFI_PASSWORD", "max_retries": 2, "retry_delay_sec": 5, "is_cloud_enabled": True}
-        ],
-        "fallback_mode": {
-            "mode_name": "OFFLINE_DIRECT_ETH",
-            "description": "Standalone Direct Ethernet Bus (Local Only)",
-            "is_cloud_enabled": False
-        }
-    },
-    "auth": {
-        "pi4b_user": "carson",
-        "mac_user": "twinpeakstownie"
-    }
-}
-
 
 def validate_network_config(cfg: Dict[str, Any]) -> None:
     """Validates mandatory network configuration schema fail-fast."""
@@ -135,14 +67,12 @@ def validate_network_config(cfg: Dict[str, Any]) -> None:
 def find_config_path() -> str:
     if "NETWORK_CONFIG_PATH" in os.environ and os.environ["NETWORK_CONFIG_PATH"]:
         return os.environ["NETWORK_CONFIG_PATH"]
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     search_paths = [
+        os.path.join(repo_root, "config", "network_config.json"),
+        "/home/carson/refactored_rover/config/network_config.json",
         os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "network_config.json"),
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "network_config.json"),
-        "/home/carson/touch_ui/config/network_config.json",
-        "/home/carson/so101/config/network_config.json",
-        "/home/user/so101/config/network_config.json",
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "network_config.json"),
-        "/home/carson/touch_ui/network_config.json",
     ]
     for p in search_paths:
         if p and os.path.exists(p):
@@ -158,20 +88,14 @@ def load_network_config() -> Dict[str, Any]:
 
     cfg_path = find_config_path()
     if not cfg_path:
-        res = dict(DEFAULT_CONFIG)
-        validate_network_config(res)
-        _CONFIG_CACHE = res
-        _CONFIG_LOAD_TIME = now
-        return _CONFIG_CACHE
+        raise FileNotFoundError("Missing required network_config.json in config/")
 
     with open(cfg_path, "r", encoding="utf-8") as f:
         loaded = json.load(f)
     if not isinstance(loaded, dict):
         raise TypeError(f"Network config at {cfg_path} must be a JSON object, got {type(loaded).__name__}")
-    res = dict(DEFAULT_CONFIG)
-    res.update(loaded)
-    validate_network_config(res)
-    _CONFIG_CACHE = res
+    validate_network_config(loaded)
+    _CONFIG_CACHE = loaded
     _CONFIG_LOAD_TIME = now
     return _CONFIG_CACHE
 
@@ -179,13 +103,12 @@ def load_network_config() -> Dict[str, Any]:
 def find_secrets_path() -> str:
     if "SECRETS_CONFIG_PATH" in os.environ and os.environ["SECRETS_CONFIG_PATH"]:
         return os.environ["SECRETS_CONFIG_PATH"]
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     search_paths = [
+        os.path.join(repo_root, "config", "secrets.json"),
+        "/home/carson/refactored_rover/config/secrets.json",
         os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "secrets.json"),
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "secrets.json"),
-        "/home/carson/touch_ui/config/secrets.json",
-        "/home/user/so101/config/secrets.json",
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "secrets.json"),
-        "/home/carson/touch_ui/secrets.json",
     ]
     for p in search_paths:
         if p and os.path.exists(p):
