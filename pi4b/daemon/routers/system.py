@@ -1,7 +1,6 @@
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel
 from typing import Optional
-import subprocess
 import logging
 import urllib.request
 import json
@@ -9,15 +8,6 @@ import json
 from pi4b.media.audio_player import get_audio_file, play_audio
 
 router = APIRouter()
-
-@router.post("/vosk/start")
-async def start_vosk():
-    try:
-        subprocess.run(["sudo", "-n", "systemctl", "start", "vosk-server.service"], check=False)
-        return {"status": "ok", "launched": True, "vosk_ready": False}
-    except Exception as e:
-        logging.error(f"Failed to launch Vosk: {e}")
-        return {"status": "failed"}
 
 @router.get("/vosk/status")
 async def vosk_status():

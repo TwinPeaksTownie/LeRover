@@ -66,7 +66,7 @@ def load_vosk_config() -> Dict[str, Any]:
     _ = int(cfg["sample_rate"])
     _ = int(cfg["timeout_sec"])
     _ = bool(cfg["auto_start_on_boot"])
-    _ = bool(cfg["start_on_ui_ready"])
+    # start_on_ui_ready removed (starts independently via systemd)
     _ = str(cfg["service_name"])
     return cfg
 

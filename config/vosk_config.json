@@ -6,6 +6,5 @@
   "sample_rate": 16000,
   "timeout_sec": 300,
   "auto_start_on_boot": true,
-  "start_on_ui_ready": true,
   "service_name": "vosk-server.service"
 }
