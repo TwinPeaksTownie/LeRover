@@ -9,7 +9,7 @@
   "control": {
     "command_timeout_sec": 0.3,
     "accel_time_sec": 0.25,
-    "decel_time_sec": 0.15,
+    "decel_time_sec": 0.25,
     "steering_trim": 0.05,
     "speed_step_pct": 5,
     "min_speed_pct": 10,

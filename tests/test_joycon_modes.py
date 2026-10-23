@@ -168,8 +168,8 @@ def test_drivetrain_direct_drive_and_config_sync():
         assert backend._current_left_val == min(1.0, 1.0 + backend.steering_trim)
         assert backend._current_right_val == max(-1.0, 1.0 - backend.steering_trim)
 
-        # 2. Verify releasing to 0.0 ramps smoothly back to neutral (1500 us) across the 0.15s braking cushion
-        for _ in range(8):
+        # 2. Verify releasing to 0.0 ramps smoothly back to neutral (1500 us) across the 0.25s braking cushion
+        for _ in range(10):
             left_dec, right_dec = backend._step_drivetrain_values(0.0, 0.0)
         assert backend._current_left_val == 0.0
         assert backend._current_right_val == 0.0

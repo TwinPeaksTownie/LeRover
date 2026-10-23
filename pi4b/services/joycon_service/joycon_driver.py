@@ -250,12 +250,21 @@ class JoyConDriver:
             import select
             r, _, _ = select.select([self.fd], [], [], timeout_ms / 1000.0)
             if r:
-                try:
-                    data = os.read(self.fd, 64)
-                    return bytes(data) if data else None
-                except Exception as e:
-                    logger.debug("hidraw read error: %s", e)
-                    return None
+                latest: Optional[bytes] = None
+                while True:
+                    try:
+                        chunk = os.read(self.fd, 64)
+                        if not chunk:
+                            break
+                        latest = bytes(chunk)
+                    except BlockingIOError:
+                        break
+                    except OSError as e:
+                        if latest is not None:
+                            break
+                        logger.debug("hidraw read error: %s", e)
+                        return None
+                return latest
             return None
         elif self.device:
             data = bytes(self.device.read(49, timeout_ms=timeout_ms))

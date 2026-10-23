@@ -192,10 +192,11 @@ class TeleopApp:
 
             steering = x_norm
             is_active = (throttle != 0.0 or steering != 0.0)
+            throttle_changed = (self.btn_r != self.prev_btn_r) or (self.btn_zr != self.prev_btn_zr)
 
             if is_active:
                 self.neutral_sent = False
-                if (now - self.last_drive_send) >= self.drive_send_interval_sec:
+                if throttle_changed or (now - self.last_drive_send) >= self.drive_send_interval_sec:
                     self.last_drive_send = now
                     self._post("/motor/drive", {"app_name": self.app_name, "x": steering, "y": throttle})
             else:
