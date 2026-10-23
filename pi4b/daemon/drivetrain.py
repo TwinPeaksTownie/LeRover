@@ -188,6 +188,29 @@ class DrivetrainController:
             data["connected"] = (data["mode"] == "CONNECTED")
             return data
 
+    def _reset_usb_device(self) -> None:
+        """Issues USBDEVFS_RESET ioctl on the underlying Linux USB device when CDC ACM stalls."""
+        try:
+            import fcntl  # type: ignore
+            tty_name = os.path.basename(os.path.realpath(self.serial_port))
+            usb_dev_dir = os.path.realpath(f"/sys/class/tty/{tty_name}/device/..")
+            bus_path = os.path.join(usb_dev_dir, "busnum")
+            dev_path = os.path.join(usb_dev_dir, "devnum")
+            if os.path.exists(bus_path) and os.path.exists(dev_path):
+                with open(bus_path, "r", encoding="utf-8") as fb:
+                    busnum = int(fb.read().strip())
+                with open(dev_path, "r", encoding="utf-8") as fd_num:
+                    devnum = int(fd_num.read().strip())
+                usb_node = f"/dev/bus/usb/{busnum:03d}/{devnum:03d}"
+                fd = os.open(usb_node, os.O_WRONLY)
+                try:
+                    fcntl.ioctl(fd, 21780, 0)
+                    logger.info("Issued USBDEVFS_RESET on %s for %s", usb_node, self.serial_port)
+                finally:
+                    os.close(fd)
+        except Exception as e_usb:
+            logger.debug("USBDEVFS_RESET skipped or failed: %s", e_usb)
+
     def _loop(self) -> None:
         ser = None
         consecutive_write_failures = 0
@@ -267,9 +290,10 @@ class DrivetrainController:
                         except Exception as e_close:
                             logger.debug("Serial close exception: %s", e_close)
                         ser = None
+                        self._reset_usb_device()
                         with self._lock:
                             self.telemetry["mode"] = "DISCONNECTED"
-                        time.sleep(0.5)
+                        time.sleep(1.0)
 
             elapsed = time.time() - loop_start
             sleep_time = max(0.005, (1.0 / max(1.0, self.loop_rate_hz)) - elapsed)

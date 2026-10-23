@@ -88,6 +88,7 @@ class FeetechController:
         self.packet_handler: Optional[PacketHandler] = None
         self.servo_hardware_active: bool = False
         self._torque_asserted: bool = False
+        self._choreo_active: bool = False
         self._last_servo_cmd_time: float = 0.0
         self._motion_duration: float = self.min_step_duration_sec
 
