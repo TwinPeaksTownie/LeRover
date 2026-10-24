@@ -1,0 +1,96 @@
+<!-- VIEW F: Dedicated Scene Manager Client Panel & Live Actor Telemetry -->
+<div id="appsViewSceneClient" class="subview-scene-client" style="display: none;">
+    <!-- Top Navigation & Action Bar -->
+    <div class="listener-header-bar scene-client-header-bar">
+        <button id="sceneClientBackBtn" class="btn-action btn-back bb-back-btn">
+            ◀ BACK
+        </button>
+        <button id="sceneClientToggleBtn" class="btn-action btn-listener-toggle btn-scene-client-toggle">
+            <span id="sceneClientToggleBtnText">🎬 START SCENE CLIENT</span>
+            <span id="sceneClientToggleBtnSub" class="listener-toggle-sub">WebSocket Scene Actor Endpoint (ws://192.168.0.194:1025/ws)</span>
+        </button>
+        <div id="sceneClientStatusPill" class="listener-status-pill scene-client-status-pill">
+            🎬 <span id="sceneClientStateText" class="listener-status-text">IDLE</span>
+        </div>
+    </div>
+
+    <!-- Live WebSocket & Turn Telemetry Card -->
+    <div class="listener-feedback-card scene-client-telemetry-card">
+        <div class="scene-client-status-row">
+            <div class="scene-client-ws-group">
+                <span id="sceneClientWsDot" class="status-led led-red"></span>
+                <span id="sceneClientWsBadge" class="scene-client-ws-label">HUB DISCONNECTED (rover)</span>
+            </div>
+            <div id="sceneClientQueueBadge" class="scene-client-queue-badge">
+                QUEUE: 0 STAGED | 0 DONE | 0 RESETS
+            </div>
+        </div>
+
+        <div class="scene-client-metrics-row">
+            <div class="scene-client-metric-chip">
+                <span class="scene-metric-k">MOOD:</span>
+                <span id="sceneClientMoodVal" class="scene-metric-v">NEUTRAL</span>
+            </div>
+            <div class="scene-client-metric-chip">
+                <span class="scene-metric-k">GESTURE:</span>
+                <span id="sceneClientGestureVal" class="scene-metric-v">STAND READY</span>
+            </div>
+            <div class="scene-client-metric-chip">
+                <span class="scene-metric-k">SOUND:</span>
+                <span id="sceneClientSoundVal" class="scene-metric-v">(none)</span>
+            </div>
+        </div>
+
+        <div class="scene-client-dialogue-row">
+            <span class="listener-action-label">SCENE TURN:</span>
+            <span id="sceneClientTextDisplay" class="scene-client-dialogue-val">Waiting for Scene Manager Hub...</span>
+        </div>
+    </div>
+
+    <!-- 8-Button Quick Sound & Gesture Test Pad -->
+    <div class="scene-client-pad-header">
+        <span>🎭 ACTOR REACTION & SOUNDPALETTE TEST PAD (88 MARIO / PIRANHA / BOWSER CLIPS)</span>
+    </div>
+    <div class="scene-client-test-grid">
+        <button id="sceneTestBtn0" class="btn-action btn-scene-test" data-mood="laugh" data-sound="bowser_01" data-label="Bowser Classic Laugh">
+            <span class="scene-test-icon">🦖</span>
+            <span class="scene-test-title">BOWSER LAUGH</span>
+            <span class="scene-test-sub">bowser_01 + Laugh Bob</span>
+        </button>
+        <button id="sceneTestBtn1" class="btn-action btn-scene-test" data-mood="roar" data-sound="bowser_deep_08" data-label="Bowser Giant Roar">
+            <span class="scene-test-icon">🔥</span>
+            <span class="scene-test-title">BOWSER ROAR</span>
+            <span class="scene-test-sub">bowser_deep_08 + Giant Roar</span>
+        </button>
+        <button id="sceneTestBtn2" class="btn-action btn-scene-test" data-mood="growl" data-sound="bowser_deep_03" data-label="Bowser Deep Growl">
+            <span class="scene-test-icon">😾</span>
+            <span class="scene-test-title">DEEP GROWL</span>
+            <span class="scene-test-sub">bowser_deep_03 + Growl</span>
+        </button>
+        <button id="sceneTestBtn3" class="btn-action btn-scene-test" data-mood="chomp" data-sound="piranha_chomp" data-label="Piranha Chomp Snap">
+            <span class="scene-test-icon">🪴</span>
+            <span class="scene-test-title">PIRANHA CHOMP</span>
+            <span class="scene-test-sub">piranha_chomp + Jaw Snap</span>
+        </button>
+        <button id="sceneTestBtn4" class="btn-action btn-scene-test" data-mood="attack" data-sound="giant_piranha" data-label="Giant Piranha Strike">
+            <span class="scene-test-icon">⚡</span>
+            <span class="scene-test-title">GIANT STRIKE</span>
+            <span class="scene-test-sub">giant_piranha + Lunge</span>
+        </button>
+        <button id="sceneTestBtn5" class="btn-action btn-scene-test" data-mood="scheming" data-sound="smw_magikoopa_beam" data-label="Magikoopa Scheming">
+            <span class="scene-test-icon">🧙</span>
+            <span class="scene-test-title">SCHEMING SPELL</span>
+            <span class="scene-test-sub">smw_magikoopa_beam + Sway</span>
+        </button>
+        <button id="sceneTestBtn6" class="btn-action btn-scene-test" data-mood="happy" data-sound="smw_1up" data-label="1-Up Victory Bounce">
+            <span class="scene-test-icon">🍄</span>
+            <span class="scene-test-title">1-UP VICTORY</span>
+            <span class="scene-test-sub">smw_1up + Victory Bounce</span>
+        </button>
+        <button id="sceneTestBtn7" class="btn-action btn-scene-test" data-mood="defeat" data-sound="play_dead" data-label="Defeat Slump">
+            <span class="scene-test-icon">💀</span>
+            <span class="scene-test-title">PLAY DEAD</span>
+            <span class="scene-test-sub">play_dead + Defeat Slump</span>
+        </button>
+    </div>
+</div>

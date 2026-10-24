@@ -4,6 +4,7 @@ from pydantic import BaseModel
 
 from pi4b.apps.beat_bandit.app import BeatBanditApp
 from pi4b.daemon.stop_app import stop_app as execute_stop_app
+from pi4b.media.audio_player import get_audio_file
 
 router = APIRouter(prefix="/apps", tags=["apps"])
 
@@ -230,3 +231,98 @@ async def preview_beat_bandit_block(req: BeatBanditPreviewBlockRequest, request:
     backend = request.app.state.backend
     return bb_app.preview_isolated_block(backend, req.track_id, req.channel, req.block)
 
+
+
+# ==========================================
+# Scene Manager Client Application Endpoints
+# ==========================================
+
+class SceneClientTelemetryRequest(BaseModel):
+    running: bool = True
+    ws_connected: bool = False
+    ws_url: str = "ws://192.168.0.194:1025/ws"
+    speaker: str = "rover"
+    state: str = "IDLE"
+    staged_count: int = 0
+    current_turn_to_play: int = 1
+    last_turn_id: int = 0
+    last_mood: str = "neutral"
+    last_sound_event: str = "(none)"
+    last_gesture_label: str = "STAND READY"
+    last_text: str = ""
+    turns_completed: int = 0
+    reset_count: int = 0
+    last_error: str = ""
+    timestamp: float = 0.0
+
+
+class SceneClientTestReactionRequest(BaseModel):
+    mood: str = "neutral"
+    sound_event: str = "smw_message_block"
+    label: str = "Touchscreen Test"
+
+
+def get_scene_client_state(request: Request) -> Dict[str, Any]:
+    if not hasattr(request.app.state, "scene_client_telemetry") or request.app.state.scene_client_telemetry is None:
+        request.app.state.scene_client_telemetry = {
+            "running": False,
+            "ws_connected": False,
+            "ws_url": "ws://192.168.0.194:1025/ws",
+            "speaker": "rover",
+            "state": "IDLE",
+            "staged_count": 0,
+            "current_turn_to_play": 1,
+            "last_turn_id": 0,
+            "last_mood": "neutral",
+            "last_sound_event": "(none)",
+            "last_gesture_label": "STAND READY",
+            "last_text": "Waiting for Scene Manager Hub...",
+            "turns_completed": 0,
+            "reset_count": 0,
+            "last_error": "",
+            "timestamp": 0.0,
+        }
+    is_active = (request.app.state.app_manager.active_app == "scene_client_app")
+    request.app.state.scene_client_telemetry["running"] = is_active
+    if not is_active:
+        request.app.state.scene_client_telemetry["ws_connected"] = False
+        request.app.state.scene_client_telemetry["state"] = "IDLE"
+    return request.app.state.scene_client_telemetry
+
+
+@router.post("/scene_client/telemetry")
+async def update_scene_client_telemetry(req: SceneClientTelemetryRequest, request: Request):
+    request.app.state.scene_client_telemetry = req.model_dump()
+    pending = None
+    if hasattr(request.app.state, "scene_client_pending_reaction"):
+        pending = request.app.state.scene_client_pending_reaction
+        request.app.state.scene_client_pending_reaction = None
+    return {"status": "ok", "pending_test_reaction": pending}
+
+
+@router.get("/scene_client/status")
+async def get_scene_client_status(request: Request):
+    return {"status": "ok", "scene_client": get_scene_client_state(request)}
+
+
+@router.post("/scene_client/test_reaction")
+async def trigger_scene_client_test_reaction(req: SceneClientTestReactionRequest, request: Request):
+    app_manager = request.app.state.app_manager
+    reaction_payload = {
+        "mood": req.mood,
+        "sound_event": req.sound_event,
+        "label": req.label,
+    }
+    if app_manager.active_app == "scene_client_app":
+        request.app.state.scene_client_pending_reaction = reaction_payload
+        return {"status": "queued", "mode": "active_app", "reaction": reaction_payload}
+
+    wav = get_audio_file(req.sound_event)
+    if wav:
+        request.app.state.audio.play(wav, stop_previous=True, delay_sec=0.0, blocking=False)
+    sc_state = get_scene_client_state(request)
+    sc_state["last_mood"] = req.mood
+    sc_state["last_sound_event"] = req.sound_event
+    sc_state["last_gesture_label"] = req.label.upper()
+    sc_state["last_text"] = f"[Preview] {req.label}"
+    return {"status": "played_sound", "mode": "preview", "reaction": reaction_payload}

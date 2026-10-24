@@ -158,6 +158,15 @@ async def get_telemetry(request: Request):
     if hasattr(request.app.state, "beat_bandit_app") and request.app.state.beat_bandit_app is not None:
         bb_status = request.app.state.beat_bandit_app.get_status()
 
+    sc_status = None
+    if hasattr(request.app.state, "scene_client_telemetry") and request.app.state.scene_client_telemetry is not None:
+        sc_status = dict(request.app.state.scene_client_telemetry)
+        is_sc_running = (request.app.state.app_manager.active_app == "scene_client_app")
+        sc_status["running"] = is_sc_running
+        if not is_sc_running:
+            sc_status["ws_connected"] = False
+            sc_status["state"] = "IDLE"
+
     return {
         "backend_online": True,
         "daemon_running": True,
@@ -172,6 +181,7 @@ async def get_telemetry(request: Request):
         "config_limits": backend.get_config_limits(),
         "active_app": request.app.state.app_manager.active_app,
         "beat_bandit": bb_status,
+        "scene_client": sc_status,
     }
 
 @router.get("/status")

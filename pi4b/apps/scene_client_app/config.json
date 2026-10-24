@@ -1,0 +1,269 @@
+{
+  "name": "scene_client_app",
+  "title": "Scene Manager Client",
+  "description": "WebSocket Scene Actor Endpoint for Multi-Robot Orchestration",
+  "version": "1.0.0",
+  "icon": "🎬",
+  "startup_pose": "stand",
+  "tags": ["scene", "actor", "websocket", "bowser", "piranha"],
+  "chimes": {
+    "app_start": "smw_pipe",
+    "connect": "device_connect",
+    "disconnect": "disconnect",
+    "turn_complete": "smw_message_block",
+    "reset": "stop_audio",
+    "error": "incorrect"
+  },
+  "hub": {
+    "ws_url": "ws://192.168.0.194:1025/ws",
+    "speaker_identity": "rover",
+    "reconnect_delay_sec": 2.0,
+    "ping_interval_sec": 15.0,
+    "ping_timeout_sec": 10.0,
+    "post_turn_pad_sec": 0.15
+  },
+  "daemon": {
+    "api_base": "http://127.0.0.1:8085/api",
+    "http_timeout_sec": 2.0,
+    "telemetry_push_interval_sec": 0.4
+  },
+  "interlock": {
+    "lock_priority": 10,
+    "lock_http_timeout_sec": 0.8,
+    "lock_refresh_interval_sec": 1.0
+  },
+  "default_mood": "neutral",
+  "mood_sound_pools": {
+    "laugh": [
+      { "event": "bowser_01", "duration_sec": 1.27 },
+      { "event": "bowser_05", "duration_sec": 1.32 },
+      { "event": "bowser_06", "duration_sec": 1.56 },
+      { "event": "bowser_12", "duration_sec": 1.00 },
+      { "event": "bowser_13", "duration_sec": 1.47 },
+      { "event": "bowser_mp9_01", "duration_sec": 1.60 },
+      { "event": "bowser_mp9_07", "duration_sec": 1.50 }
+    ],
+    "smug": [
+      { "event": "bowser_02", "duration_sec": 0.88 },
+      { "event": "bowser_08", "duration_sec": 0.86 },
+      { "event": "bowser_10", "duration_sec": 0.95 },
+      { "event": "bowser_mp9_02", "duration_sec": 1.26 },
+      { "event": "bowser_mp9_08", "duration_sec": 1.01 }
+    ],
+    "growl": [
+      { "event": "bowser_deep_02", "duration_sec": 1.00 },
+      { "event": "bowser_deep_03", "duration_sec": 1.34 },
+      { "event": "bowser_deep_09", "duration_sec": 1.05 },
+      { "event": "bowser_deep_10", "duration_sec": 1.25 },
+      { "event": "bowser_deep_11", "duration_sec": 1.31 },
+      { "event": "bowser_deep_12", "duration_sec": 0.92 }
+    ],
+    "annoyed": [
+      { "event": "bowser_deep_07", "duration_sec": 0.71 },
+      { "event": "bowser_mp9_06", "duration_sec": 0.89 },
+      { "event": "bowser_mp9_14", "duration_sec": 0.94 },
+      { "event": "smw_stomp_bones", "duration_sec": 0.65 },
+      { "event": "smw_bump", "duration_sec": 0.45 }
+    ],
+    "roar": [
+      { "event": "bowser_deep_04", "duration_sec": 2.38 },
+      { "event": "bowser_deep_05", "duration_sec": 2.53 },
+      { "event": "bowser_deep_06", "duration_sec": 2.54 },
+      { "event": "bowser_deep_08", "duration_sec": 3.59 },
+      { "event": "trex_roar_isolated", "duration_sec": 2.20 },
+      { "event": "petey_final", "duration_sec": 2.40 }
+    ],
+    "angry": [
+      { "event": "bowser_mp9_12", "duration_sec": 2.17 },
+      { "event": "bowser_mp9_15", "duration_sec": 2.55 },
+      { "event": "bowser_mp9_20", "duration_sec": 2.57 },
+      { "event": "giant_piranha", "duration_sec": 1.80 },
+      { "event": "smw_blargg", "duration_sec": 1.20 }
+    ],
+    "chomp": [
+      { "event": "piranha_chomp", "duration_sec": 1.10 },
+      { "event": "piranha_snap_1", "duration_sec": 0.95 },
+      { "event": "piranha_snap_2", "duration_sec": 0.95 },
+      { "event": "giant_piranha", "duration_sec": 1.80 }
+    ],
+    "attack": [
+      { "event": "piranha_chomp", "duration_sec": 1.10 },
+      { "event": "smw_shell_ricochet", "duration_sec": 0.80 },
+      { "event": "smw_kick", "duration_sec": 0.60 },
+      { "event": "bowser_deep_05", "duration_sec": 2.53 }
+    ],
+    "happy": [
+      { "event": "smw_1up", "duration_sec": 1.40 },
+      { "event": "device_connect", "duration_sec": 0.65 },
+      { "event": "app_start", "duration_sec": 1.10 },
+      { "event": "smw_vine", "duration_sec": 1.35 },
+      { "event": "bowser_mp9_11", "duration_sec": 1.65 }
+    ],
+    "agree": [
+      { "event": "device_connect", "duration_sec": 0.65 },
+      { "event": "correct", "duration_sec": 0.80 },
+      { "event": "smw_message_block", "duration_sec": 0.75 },
+      { "event": "bowser_mp9_03", "duration_sec": 1.23 }
+    ],
+    "curious": [
+      { "event": "smw_message_block", "duration_sec": 0.75 },
+      { "event": "smw_yoshi_tongue", "duration_sec": 0.70 },
+      { "event": "smw_pipe", "duration_sec": 0.90 },
+      { "event": "bowser_mp9_19", "duration_sec": 1.35 }
+    ],
+    "question": [
+      { "event": "smw_message_block", "duration_sec": 0.75 },
+      { "event": "listener_listen_start", "duration_sec": 0.85 },
+      { "event": "bowser_mp9_23", "duration_sec": 1.00 },
+      { "event": "bowser_mp9_24", "duration_sec": 0.97 }
+    ],
+    "scheming": [
+      { "event": "smw_magikoopa_beam", "duration_sec": 1.25 },
+      { "event": "bowser_06", "duration_sec": 1.56 },
+      { "event": "bowser_mp9_09", "duration_sec": 2.39 },
+      { "event": "bowser_mp9_28", "duration_sec": 1.89 }
+    ],
+    "sad": [
+      { "event": "rover_disarm", "duration_sec": 1.20 },
+      { "event": "listener_abort_recording", "duration_sec": 1.10 },
+      { "event": "smw_wrong", "duration_sec": 0.90 },
+      { "event": "bowser_mp9_34", "duration_sec": 1.16 }
+    ],
+    "defeat": [
+      { "event": "play_dead", "duration_sec": 2.60 },
+      { "event": "app_exit_idle", "duration_sec": 1.80 },
+      { "event": "bowser_mp9_31", "duration_sec": 3.65 }
+    ],
+    "neutral": [
+      { "event": "smw_message_block", "duration_sec": 0.75 },
+      { "event": "smw_map_step", "duration_sec": 0.55 },
+      { "event": "bowser_deep_01", "duration_sec": 0.45 },
+      { "event": "bowser_03", "duration_sec": 0.76 }
+    ]
+  },
+  "mood_motions": {
+    "laugh": {
+      "label": "BOWSER LAUGH",
+      "steps": [
+        { "targets": { "1": 50.0, "2": 38.0, "3": 38.0, "4": 62.0, "5": 50.0, "6": 65.0 }, "duration": 0.35 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 10.0 }, "duration": 0.35 },
+        { "targets": { "1": 50.0, "2": 36.0, "3": 40.0, "4": 64.0, "5": 50.0, "6": 55.0 }, "duration": 0.35 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.35 }
+      ]
+    },
+    "smug": {
+      "label": "SMUG NOD",
+      "steps": [
+        { "targets": { "1": 44.0, "2": 32.0, "3": 42.0, "4": 65.0, "5": 60.0, "6": 25.0 }, "duration": 0.45 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.45 }
+      ]
+    },
+    "growl": {
+      "label": "DEEP GROWL",
+      "steps": [
+        { "targets": { "1": 50.0, "2": 48.0, "3": 42.0, "4": 58.0, "5": 50.0, "6": 40.0 }, "duration": 0.50 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.50 }
+      ]
+    },
+    "annoyed": {
+      "label": "ANNOYED SHAKE",
+      "steps": [
+        { "targets": { "1": 38.0, "2": 28.0, "3": 46.0, "4": 68.0, "5": 42.0, "6": 15.0 }, "duration": 0.35 },
+        { "targets": { "1": 62.0, "2": 28.0, "3": 46.0, "4": 68.0, "5": 58.0, "6": 15.0 }, "duration": 0.35 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.35 }
+      ]
+    },
+    "roar": {
+      "label": "GIANT ROAR",
+      "steps": [
+        { "targets": { "1": 50.0, "2": 60.0, "3": 34.0, "4": 68.0, "5": 50.0, "6": 88.0 }, "duration": 0.55 },
+        { "targets": { "1": 40.0, "2": 62.0, "3": 32.0, "4": 70.0, "5": 58.0, "6": 90.0 }, "duration": 0.55 },
+        { "targets": { "1": 60.0, "2": 62.0, "3": 32.0, "4": 70.0, "5": 42.0, "6": 90.0 }, "duration": 0.55 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.55 }
+      ]
+    },
+    "angry": {
+      "label": "ANGRY STANCE",
+      "steps": [
+        { "targets": { "1": 35.0, "2": 62.5, "3": 32.5, "4": 70.0, "5": 60.0, "6": 85.0 }, "duration": 0.45 },
+        { "targets": { "1": 65.0, "2": 62.5, "3": 32.5, "4": 70.0, "5": 40.0, "6": 85.0 }, "duration": 0.45 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.45 }
+      ]
+    },
+    "chomp": {
+      "label": "PIRANHA CHOMP",
+      "steps": [
+        { "targets": { "1": 50.0, "2": 52.0, "3": 36.0, "4": 64.0, "5": 50.0, "6": 85.0 }, "duration": 0.30 },
+        { "targets": { "1": 50.0, "2": 52.0, "3": 36.0, "4": 64.0, "5": 50.0, "6": 2.0 }, "duration": 0.25 },
+        { "targets": { "1": 50.0, "2": 52.0, "3": 36.0, "4": 64.0, "5": 50.0, "6": 80.0 }, "duration": 0.25 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.35 }
+      ]
+    },
+    "attack": {
+      "label": "STRIKE LUNGE",
+      "steps": [
+        { "targets": { "1": 50.0, "2": 58.0, "3": 32.0, "4": 68.0, "5": 50.0, "6": 88.0 }, "duration": 0.35 },
+        { "targets": { "1": 50.0, "2": 58.0, "3": 32.0, "4": 68.0, "5": 50.0, "6": 2.0 }, "duration": 0.25 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.40 }
+      ]
+    },
+    "happy": {
+      "label": "VICTORY BOUNCE",
+      "steps": [
+        { "targets": { "1": 45.0, "2": 38.0, "3": 36.0, "4": 74.0, "5": 62.0, "6": 45.0 }, "duration": 0.40 },
+        { "targets": { "1": 55.0, "2": 38.0, "3": 36.0, "4": 74.0, "5": 38.0, "6": 45.0 }, "duration": 0.40 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.40 }
+      ]
+    },
+    "agree": {
+      "label": "AGREE NOD",
+      "steps": [
+        { "targets": { "1": 50.0, "2": 32.0, "3": 42.0, "4": 62.0, "5": 50.0, "6": 20.0 }, "duration": 0.35 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.35 }
+      ]
+    },
+    "curious": {
+      "label": "CURIOUS TILT",
+      "steps": [
+        { "targets": { "1": 44.0, "2": 32.0, "3": 44.0, "4": 74.0, "5": 68.0, "6": 22.0 }, "duration": 0.45 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.45 }
+      ]
+    },
+    "question": {
+      "label": "QUESTION TILT",
+      "steps": [
+        { "targets": { "1": 56.0, "2": 32.0, "3": 44.0, "4": 74.0, "5": 32.0, "6": 25.0 }, "duration": 0.45 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.45 }
+      ]
+    },
+    "scheming": {
+      "label": "SCHEMING SWAY",
+      "steps": [
+        { "targets": { "1": 42.0, "2": 42.0, "3": 40.0, "4": 62.0, "5": 62.0, "6": 35.0 }, "duration": 0.45 },
+        { "targets": { "1": 58.0, "2": 42.0, "3": 40.0, "4": 62.0, "5": 38.0, "6": 35.0 }, "duration": 0.45 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.45 }
+      ]
+    },
+    "sad": {
+      "label": "SAD DROOP",
+      "steps": [
+        { "targets": { "1": 50.0, "2": 10.0, "3": 64.0, "4": 78.0, "5": 50.0, "6": 0.0 }, "duration": 0.60 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.55 }
+      ]
+    },
+    "defeat": {
+      "label": "DEFEAT SLUMP",
+      "steps": [
+        { "targets": { "1": 50.0, "2": 4.0, "3": 69.0, "4": 70.0, "5": 50.0, "6": 0.0 }, "duration": 0.70 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.65 }
+      ]
+    },
+    "neutral": {
+      "label": "ALERT NOD",
+      "steps": [
+        { "targets": { "1": 50.0, "2": 32.0, "3": 44.0, "4": 66.0, "5": 50.0, "6": 18.0 }, "duration": 0.35 },
+        { "targets": { "1": 50.0, "2": 26.0, "3": 46.0, "4": 70.0, "5": 50.0, "6": 1.0 }, "duration": 0.35 }
+      ]
+    }
+  }
+}

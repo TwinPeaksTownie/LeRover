@@ -128,6 +128,358 @@
     "rover_stop": {
       "file": "stop.wav",
       "description": "Rover drivetrain stop chime"
+    },
+    "piranha_chomp": {
+      "file": "piranhaPlant.wav",
+      "description": "Classic Piranha Plant chomp snap"
+    },
+    "piranha_snap_1": {
+      "file": "nsmbwiiPiranhaPlant1.wav",
+      "description": "New Super Mario Bros Wii Piranha Plant snap 1"
+    },
+    "piranha_snap_2": {
+      "file": "nsmbwiiPiranhaPlant2.wav",
+      "description": "New Super Mario Bros Wii Piranha Plant snap 2"
+    },
+    "giant_piranha": {
+      "file": "nsmbwiiGiantPiranhaPlant.wav",
+      "description": "Giant Piranha Plant roar and snap"
+    },
+    "petey_final": {
+      "file": "se_packun_final08.wav",
+      "description": "Petey Piranha Smash Bros ultimate roar"
+    },
+    "smw_1up": {
+      "file": "smw_1-up.wav",
+      "description": "Super Mario World 1-Up fanfare"
+    },
+    "smw_message_block": {
+      "file": "smw_message_block.wav",
+      "description": "Super Mario World message block chime"
+    },
+    "smw_yoshi_tongue": {
+      "file": "smw_yoshi_tongue.wav",
+      "description": "Yoshi tongue strike sound"
+    },
+    "smw_magikoopa_beam": {
+      "file": "smw_magikoopa_beam.wav",
+      "description": "Magikoopa magic beam spell"
+    },
+    "smw_princess_help": {
+      "file": "smw_princess_help.wav",
+      "description": "Princess help alert sound"
+    },
+    "smw_saw": {
+      "file": "smw_saw.wav",
+      "description": "Super Mario World buzzsaw sound"
+    },
+    "smw_kick": {
+      "file": "smw_kick.wav",
+      "description": "Super Mario World shell kick sound"
+    },
+    "smw_bump": {
+      "file": "smw_bump.wav",
+      "description": "Super Mario World block bump sound"
+    },
+    "smw_map_step": {
+      "file": "smw_map_move_to_spot.wav",
+      "description": "Super Mario World map move to spot"
+    },
+    "smw_wrong": {
+      "file": "smw_wrong.wav",
+      "description": "Super Mario World wrong buzzer"
+    },
+    "bowser_deep_01": {
+      "file": "bowser_deep_01.wav",
+      "description": "Bowser classic deep grunt 01 (0.33s)"
+    },
+    "bowser_deep_02": {
+      "file": "bowser_deep_02.wav",
+      "description": "Bowser classic deep growl 02 (1.00s)"
+    },
+    "bowser_deep_03": {
+      "file": "bowser_deep_03.wav",
+      "description": "Bowser classic deep growl 03 (1.34s)"
+    },
+    "bowser_deep_04": {
+      "file": "bowser_deep_04.wav",
+      "description": "Bowser classic deep roar 04 (2.38s)"
+    },
+    "bowser_deep_05": {
+      "file": "bowser_deep_05.wav",
+      "description": "Bowser classic deep roar 05 (2.53s)"
+    },
+    "bowser_deep_06": {
+      "file": "bowser_deep_06.wav",
+      "description": "Bowser classic deep roar 06 (2.54s)"
+    },
+    "bowser_deep_07": {
+      "file": "bowser_deep_07.wav",
+      "description": "Bowser classic deep snarl 07 (0.71s)"
+    },
+    "bowser_deep_08": {
+      "file": "bowser_deep_08.wav",
+      "description": "Bowser classic deep extended roar 08 (3.59s)"
+    },
+    "bowser_deep_09": {
+      "file": "bowser_deep_09.wav",
+      "description": "Bowser classic deep growl 09 (1.05s)"
+    },
+    "bowser_deep_10": {
+      "file": "bowser_deep_10.wav",
+      "description": "Bowser classic deep growl 10 (1.25s)"
+    },
+    "bowser_deep_11": {
+      "file": "bowser_deep_11.wav",
+      "description": "Bowser classic deep growl 11 (1.31s)"
+    },
+    "bowser_deep_12": {
+      "file": "bowser_deep_12.wav",
+      "description": "Bowser classic deep growl 12 (0.92s)"
+    },
+    "bowser_01": {
+      "file": "bowser_01.wav",
+      "description": "Bowser classic laugh clip 01 (1.27s)"
+    },
+    "bowser_02": {
+      "file": "bowser_02.wav",
+      "description": "Bowser classic laugh clip 02 (0.88s)"
+    },
+    "bowser_03": {
+      "file": "bowser_03.wav",
+      "description": "Bowser classic laugh clip 03 (0.76s)"
+    },
+    "bowser_04": {
+      "file": "bowser_04.wav",
+      "description": "Bowser classic laugh clip 04 (0.62s)"
+    },
+    "bowser_05": {
+      "file": "bowser_05.wav",
+      "description": "Bowser classic laugh clip 05 (1.32s)"
+    },
+    "bowser_06": {
+      "file": "bowser_06.wav",
+      "description": "Bowser classic laugh clip 06 (1.56s)"
+    },
+    "bowser_07": {
+      "file": "bowser_07.wav",
+      "description": "Bowser classic laugh clip 07 (0.64s)"
+    },
+    "bowser_08": {
+      "file": "bowser_08.wav",
+      "description": "Bowser classic laugh clip 08 (0.86s)"
+    },
+    "bowser_09": {
+      "file": "bowser_09.wav",
+      "description": "Bowser classic laugh clip 09 (0.73s)"
+    },
+    "bowser_10": {
+      "file": "bowser_10.wav",
+      "description": "Bowser classic laugh clip 10 (0.95s)"
+    },
+    "bowser_11": {
+      "file": "bowser_11.wav",
+      "description": "Bowser classic laugh clip 11 (0.65s)"
+    },
+    "bowser_12": {
+      "file": "bowser_12.wav",
+      "description": "Bowser classic laugh clip 12 (1.00s)"
+    },
+    "bowser_13": {
+      "file": "bowser_13.wav",
+      "description": "Bowser classic laugh clip 13 (1.47s)"
+    },
+    "bowser_mp9_01": {
+      "file": "bowser_mp9_01.wav",
+      "description": "Mario Party 9 Bowser voice clip 01 (1.60s)"
+    },
+    "bowser_mp9_02": {
+      "file": "bowser_mp9_02.wav",
+      "description": "Mario Party 9 Bowser voice clip 02 (1.26s)"
+    },
+    "bowser_mp9_03": {
+      "file": "bowser_mp9_03.wav",
+      "description": "Mario Party 9 Bowser voice clip 03 (1.23s)"
+    },
+    "bowser_mp9_04": {
+      "file": "bowser_mp9_04.wav",
+      "description": "Mario Party 9 Bowser voice clip 04 (14.16s)"
+    },
+    "bowser_mp9_05": {
+      "file": "bowser_mp9_05.wav",
+      "description": "Mario Party 9 Bowser voice clip 05 (7.68s)"
+    },
+    "bowser_mp9_06": {
+      "file": "bowser_mp9_06.wav",
+      "description": "Mario Party 9 Bowser voice clip 06 (0.89s)"
+    },
+    "bowser_mp9_07": {
+      "file": "bowser_mp9_07.wav",
+      "description": "Mario Party 9 Bowser voice clip 07 (1.50s)"
+    },
+    "bowser_mp9_08": {
+      "file": "bowser_mp9_08.wav",
+      "description": "Mario Party 9 Bowser voice clip 08 (1.01s)"
+    },
+    "bowser_mp9_09": {
+      "file": "bowser_mp9_09.wav",
+      "description": "Mario Party 9 Bowser voice clip 09 (2.39s)"
+    },
+    "bowser_mp9_10": {
+      "file": "bowser_mp9_10.wav",
+      "description": "Mario Party 9 Bowser voice clip 10 (1.22s)"
+    },
+    "bowser_mp9_11": {
+      "file": "bowser_mp9_11.wav",
+      "description": "Mario Party 9 Bowser voice clip 11 (1.65s)"
+    },
+    "bowser_mp9_12": {
+      "file": "bowser_mp9_12.wav",
+      "description": "Mario Party 9 Bowser voice clip 12 (2.17s)"
+    },
+    "bowser_mp9_13": {
+      "file": "bowser_mp9_13.wav",
+      "description": "Mario Party 9 Bowser voice clip 13 (1.61s)"
+    },
+    "bowser_mp9_14": {
+      "file": "bowser_mp9_14.wav",
+      "description": "Mario Party 9 Bowser voice clip 14 (0.94s)"
+    },
+    "bowser_mp9_15": {
+      "file": "bowser_mp9_15.wav",
+      "description": "Mario Party 9 Bowser voice clip 15 (2.55s)"
+    },
+    "bowser_mp9_16": {
+      "file": "bowser_mp9_16.wav",
+      "description": "Mario Party 9 Bowser voice clip 16 (1.65s)"
+    },
+    "bowser_mp9_17": {
+      "file": "bowser_mp9_17.wav",
+      "description": "Mario Party 9 Bowser voice clip 17 (1.61s)"
+    },
+    "bowser_mp9_18": {
+      "file": "bowser_mp9_18.wav",
+      "description": "Mario Party 9 Bowser voice clip 18 (1.71s)"
+    },
+    "bowser_mp9_19": {
+      "file": "bowser_mp9_19.wav",
+      "description": "Mario Party 9 Bowser voice clip 19 (1.35s)"
+    },
+    "bowser_mp9_20": {
+      "file": "bowser_mp9_20.wav",
+      "description": "Mario Party 9 Bowser voice clip 20 (2.57s)"
+    },
+    "bowser_mp9_21": {
+      "file": "bowser_mp9_21.wav",
+      "description": "Mario Party 9 Bowser voice clip 21 (0.70s)"
+    },
+    "bowser_mp9_22": {
+      "file": "bowser_mp9_22.wav",
+      "description": "Mario Party 9 Bowser voice clip 22 (0.90s)"
+    },
+    "bowser_mp9_23": {
+      "file": "bowser_mp9_23.wav",
+      "description": "Mario Party 9 Bowser voice clip 23 (1.00s)"
+    },
+    "bowser_mp9_24": {
+      "file": "bowser_mp9_24.wav",
+      "description": "Mario Party 9 Bowser voice clip 24 (0.97s)"
+    },
+    "bowser_mp9_25": {
+      "file": "bowser_mp9_25.wav",
+      "description": "Mario Party 9 Bowser voice clip 25 (1.06s)"
+    },
+    "bowser_mp9_26": {
+      "file": "bowser_mp9_26.wav",
+      "description": "Mario Party 9 Bowser voice clip 26 (1.25s)"
+    },
+    "bowser_mp9_27": {
+      "file": "bowser_mp9_27.wav",
+      "description": "Mario Party 9 Bowser voice clip 27 (1.65s)"
+    },
+    "bowser_mp9_28": {
+      "file": "bowser_mp9_28.wav",
+      "description": "Mario Party 9 Bowser voice clip 28 (1.89s)"
+    },
+    "bowser_mp9_29": {
+      "file": "bowser_mp9_29.wav",
+      "description": "Mario Party 9 Bowser voice clip 29 (3.49s)"
+    },
+    "bowser_mp9_30": {
+      "file": "bowser_mp9_30.wav",
+      "description": "Mario Party 9 Bowser voice clip 30 (1.77s)"
+    },
+    "bowser_mp9_31": {
+      "file": "bowser_mp9_31.wav",
+      "description": "Mario Party 9 Bowser voice clip 31 (3.65s)"
+    },
+    "bowser_mp9_32": {
+      "file": "bowser_mp9_32.wav",
+      "description": "Mario Party 9 Bowser voice clip 32 (1.71s)"
+    },
+    "bowser_mp9_33": {
+      "file": "bowser_mp9_33.wav",
+      "description": "Mario Party 9 Bowser voice clip 33 (1.26s)"
+    },
+    "bowser_mp9_34": {
+      "file": "bowser_mp9_34.wav",
+      "description": "Mario Party 9 Bowser voice clip 34 (1.16s)"
+    },
+    "bowser_mp9_35": {
+      "file": "bowser_mp9_35.wav",
+      "description": "Mario Party 9 Bowser voice clip 35 (2.63s)"
+    },
+    "bowser_mp9_36": {
+      "file": "bowser_mp9_36.wav",
+      "description": "Mario Party 9 Bowser voice clip 36 (0.94s)"
+    },
+    "bowser_mp9_37": {
+      "file": "bowser_mp9_37.wav",
+      "description": "Mario Party 9 Bowser voice clip 37 (1.71s)"
+    },
+    "bowser_mp9_38": {
+      "file": "bowser_mp9_38.wav",
+      "description": "Mario Party 9 Bowser voice clip 38 (1.25s)"
+    },
+    "bowser_mp9_39": {
+      "file": "bowser_mp9_39.wav",
+      "description": "Mario Party 9 Bowser voice clip 39 (1.32s)"
+    },
+    "bowser_mp9_40": {
+      "file": "bowser_mp9_40.wav",
+      "description": "Mario Party 9 Bowser voice clip 40 (4.53s)"
+    },
+    "bowser_mp9_41": {
+      "file": "bowser_mp9_41.wav",
+      "description": "Mario Party 9 Bowser voice clip 41 (2.35s)"
+    },
+    "bowser_mp9_42": {
+      "file": "bowser_mp9_42.wav",
+      "description": "Mario Party 9 Bowser voice clip 42 (4.49s)"
+    },
+    "bowser_mp9_43": {
+      "file": "bowser_mp9_43.wav",
+      "description": "Mario Party 9 Bowser voice clip 43 (2.55s)"
+    },
+    "bowser_mp9_44": {
+      "file": "bowser_mp9_44.wav",
+      "description": "Mario Party 9 Bowser voice clip 44 (1.07s)"
+    },
+    "bowser_mp9_45": {
+      "file": "bowser_mp9_45.wav",
+      "description": "Mario Party 9 Bowser voice clip 45 (1.59s)"
+    },
+    "bowser_mp9_46": {
+      "file": "bowser_mp9_46.wav",
+      "description": "Mario Party 9 Bowser voice clip 46 (1.61s)"
+    },
+    "bowser_mp9_47": {
+      "file": "bowser_mp9_47.wav",
+      "description": "Mario Party 9 Bowser voice clip 47 (2.84s)"
+    },
+    "bowser_mp9_48": {
+      "file": "bowser_mp9_48.wav",
+      "description": "Mario Party 9 Bowser voice clip 48 (18.41s)"
     }
   }
 }

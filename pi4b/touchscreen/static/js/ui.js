@@ -17,6 +17,7 @@ import {
     isBeatBanditAppRunning,
     isBeatBanditDancing,
     isListenerAppRunning,
+    isSceneClientAppRunning,
     timelineIsPlaying,
     currentConfig,
     selectedConfigKey,
@@ -39,6 +40,7 @@ import {
     setIsClackPoseRunning,
     setIsBeatBanditAppRunning,
     setIsListenerAppRunning,
+    setIsSceneClientAppRunning,
     setCurrentAppsSubView,
     setCurrentBackendSubView,
     isDrawerOpen,
@@ -95,6 +97,11 @@ import {
     renderListenerTracks
 } from '/app_assets/listener_app/ui.js?v=4.5';
 
+import {
+    updateSceneClientButtons,
+    updateSceneClientTelemetry
+} from '/app_assets/scene_client_app/ui.js?v=4.5';
+
 export {
     switchAppsMode,
     setPresetsMode,
@@ -128,7 +135,7 @@ export function setHeaderAlert(msg) {
 }
 
 export function renderButtonStates() {
-    const stateKey = `${isFollowerRunning}_${isLeaderRunning}_${isStudioRunning}_${isClackPoseRunning}_${isBeatBanditAppRunning}_${isBeatBanditDancing}_${timelineIsPlaying}_${isListenerAppRunning}_${isMasterDaemonRunning}_${isRobotReady}_${isDrivetrainConnected}_${isServosPowered}`;
+    const stateKey = `${isFollowerRunning}_${isLeaderRunning}_${isStudioRunning}_${isClackPoseRunning}_${isBeatBanditAppRunning}_${isBeatBanditDancing}_${timelineIsPlaying}_${isListenerAppRunning}_${isSceneClientAppRunning}_${isMasterDaemonRunning}_${isRobotReady}_${isDrivetrainConnected}_${isServosPowered}`;
     if (lastRenderedButtonsKey === stateKey) {
         return; // Zero DOM mutations when state is unchanged
     }
@@ -157,6 +164,7 @@ export function renderButtonStates() {
     updatePiranhaPoseButtons();
     updateBeatBanditButtons();
     updateListenerButtons();
+    updateSceneClientButtons();
 
     // Apps status readout
     const appsStatus = document.getElementById('appsStatus');
@@ -167,6 +175,9 @@ export function renderButtonStates() {
         } else if (isBeatBanditAppRunning) {
             appsStatus.innerText = 'BEAT BANDIT ACTIVE';
             appsStatus.style.color = '#a855f7';
+        } else if (isSceneClientAppRunning) {
+            appsStatus.innerText = 'SCENE CLIENT ACTIVE';
+            appsStatus.style.color = '#00ff66';
         } else if (isListenerAppRunning) {
             appsStatus.innerText = 'VOICE LISTENER ACTIVE';
             appsStatus.style.color = '#00f2fe';
@@ -237,6 +248,9 @@ export function renderButtonStates() {
         } else if (isClackPoseRunning) {
             topStatusDot.className = 'status-led led-green';
             topStatusText.innerText = 'PIRANHA POSE ACTIVE';
+        } else if (isSceneClientAppRunning) {
+            topStatusDot.className = 'status-led led-green';
+            topStatusText.innerText = 'SCENE CLIENT ACTIVE';
         } else if (isListenerAppRunning) {
             topStatusDot.className = 'status-led led-green';
             topStatusText.innerText = 'VOICE LISTENER ACTIVE';
@@ -557,12 +571,14 @@ export function openAppsSubView(subview) {
     const vStudio = document.getElementById('appsViewStudio');
     const vBeatBandit = document.getElementById('appsViewBeatBandit');
     const vListener = document.getElementById('appsViewListener');
+    const vSceneClient = document.getElementById('appsViewSceneClient');
 
     if (vLauncher) vLauncher.style.display = (subview === 'launcher') ? 'block' : 'none';
     if (vClacker) vClacker.style.display = (subview === 'clacker') ? 'block' : 'none';
     if (vStudio) vStudio.style.display = (subview === 'studio') ? 'flex' : 'none';
     if (vBeatBandit) vBeatBandit.style.display = (subview === 'beat_bandit') ? 'flex' : 'none';
     if (vListener) vListener.style.display = (subview === 'listener') ? 'flex' : 'none';
+    if (vSceneClient) vSceneClient.style.display = (subview === 'scene_client') ? 'flex' : 'none';
 
     if (subview === 'launcher') {
         updateBreadcrumbs([{ name: 'APPS', action: null }]);
@@ -585,6 +601,11 @@ export function openAppsSubView(subview) {
         updateBreadcrumbs([
             { name: 'APPS', action: () => openAppsSubView('launcher') },
             { name: 'VOICE LISTENER', action: null }
+        ]);
+    } else if (subview === 'scene_client') {
+        updateBreadcrumbs([
+            { name: 'APPS', action: () => openAppsSubView('launcher') },
+            { name: 'SCENE CLIENT', action: null }
         ]);
     }
 }
@@ -668,6 +689,9 @@ export function updateTelemetryUI(data) {
         } else if (currentApp === 'listener_app') {
             switchTab('apps');
             openAppsSubView('listener');
+        } else if (currentApp === 'scene_client_app') {
+            switchTab('apps');
+            openAppsSubView('scene_client');
         } else if (currentApp === 'clack_pose_app' || currentApp === 'piranha_pose_app' || currentApp === 'preset_app') {
             switchTab('apps');
             openAppsSubView('clacker');
@@ -680,6 +704,7 @@ export function updateTelemetryUI(data) {
     setIsFollowerRunning(currentApp === 'teleop_app');
     setIsLeaderRunning(!!((data.leader && data.leader.running) || (telemLeader && telemLeader.running)));
     setIsListenerAppRunning(currentApp === 'listener_app');
+    setIsSceneClientAppRunning(currentApp === 'scene_client_app');
 
     let teleopStatusStr = 'DAEMON OFF';
     let teleopStatusColor = '#ff3344';
@@ -699,6 +724,9 @@ export function updateTelemetryUI(data) {
     if (currentApp === 'listener_app') {
         teleopStatusStr = 'LISTENER ACTIVE';
         teleopStatusColor = '#00f2fe';
+    } else if (currentApp === 'scene_client_app') {
+        teleopStatusStr = 'SCENE CLIENT ACTIVE';
+        teleopStatusColor = '#00ff66';
     } else if (currentApp === 'clack_pose_app' || currentApp === 'piranha_pose_app') {
         teleopStatusStr = 'PIRANHA POSE ACTIVE';
         teleopStatusColor = '#00e5ff';
@@ -766,6 +794,11 @@ export function updateTelemetryUI(data) {
             listenerData.transcript,
             listenerData.action_taken
         );
+    }
+
+    const scData = ht.scene_client !== undefined ? ht.scene_client : data.scene_client;
+    if (scData) {
+        updateSceneClientTelemetry(scData);
     }
 
     // Vosk Standby Health LED Indicator

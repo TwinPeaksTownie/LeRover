@@ -417,3 +417,16 @@ export function sendListenerNavigate(delta) {
         body: JSON.stringify({ delta: parseInt(delta, 10) })
     }, 2500);
 }
+
+// Scene Manager Client App
+export function sendSceneClientTestReaction(payload) {
+    return safeFetch('/api/apps/scene_client/test_reaction', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            mood: payload.mood,
+            sound_event: payload.sound_event,
+            label: payload.label
+        })
+    }, 3000);
+}

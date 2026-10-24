@@ -80,6 +80,11 @@ import {
     bindListenerEvents
 } from '/app_assets/listener_app/ui.js?v=4.5';
 
+import {
+    toggleSceneClientApp,
+    bindSceneClientEvents
+} from '/app_assets/scene_client_app/ui.js?v=4.5';
+
 export {
     toggleClackPose,
     armLimpMode,
@@ -124,7 +129,8 @@ const APP_VIEW_MOUNTS = [
     { folder: 'preset_app', mountId: 'appMountPiranhaPose' },
     { folder: 'servo_studio', mountId: 'appMountServoStudio' },
     { folder: 'beat_bandit', mountId: 'appMountBeatBandit' },
-    { folder: 'listener_app', mountId: 'appMountListener' }
+    { folder: 'listener_app', mountId: 'appMountListener' },
+    { folder: 'scene_client_app', mountId: 'appMountSceneClient' }
 ];
 
 export async function loadAppViews() {
@@ -639,6 +645,8 @@ export function handleAppCardClick(app) {
         fetchBeatBanditTracks(undefined);
     } else if (name === 'listener_app') {
         ui.openAppsSubView('listener');
+    } else if (name === 'scene_client_app') {
+        ui.openAppsSubView('scene_client');
     } else if (name === 'teleop_app') {
         toggleFollower();
     } else if (name) {
@@ -792,6 +800,7 @@ function bindShellEventListeners() {
     bindServoStudioEvents();
     bindBeatBanditEvents();
     bindListenerEvents();
+    bindSceneClientEvents();
 
     // 7. Tab 4: Power & Backend Tools
     const backendPowerMenuBtn = document.getElementById('backendPowerMenuBtn');
