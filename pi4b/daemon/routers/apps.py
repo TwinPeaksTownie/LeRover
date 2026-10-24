@@ -292,7 +292,24 @@ def get_scene_client_state(request: Request) -> Dict[str, Any]:
 
 @router.post("/scene_client/telemetry")
 async def update_scene_client_telemetry(req: SceneClientTelemetryRequest, request: Request):
-    request.app.state.scene_client_telemetry = req.model_dump()
+    request.app.state.scene_client_telemetry = {
+        "running": req.running,
+        "ws_connected": req.ws_connected,
+        "ws_url": req.ws_url,
+        "speaker": req.speaker,
+        "state": req.state,
+        "staged_count": req.staged_count,
+        "current_turn_to_play": req.current_turn_to_play,
+        "last_turn_id": req.last_turn_id,
+        "last_mood": req.last_mood,
+        "last_sound_event": req.last_sound_event,
+        "last_gesture_label": req.last_gesture_label,
+        "last_text": req.last_text,
+        "turns_completed": req.turns_completed,
+        "reset_count": req.reset_count,
+        "last_error": req.last_error,
+        "timestamp": req.timestamp,
+    }
     pending = None
     if hasattr(request.app.state, "scene_client_pending_reaction"):
         pending = request.app.state.scene_client_pending_reaction
