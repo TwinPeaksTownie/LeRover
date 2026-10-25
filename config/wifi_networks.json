@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "ssid": "iPhone",
+      "psk": "!H829palms",
+      "priority": 10,
+      "autoconnect": true
+    }
+  ]
+}

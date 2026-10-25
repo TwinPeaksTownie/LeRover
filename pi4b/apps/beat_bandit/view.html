@@ -1,0 +1,504 @@
+<!-- VIEW D: Dedicated Beat Bandit Panel & Choreography Studio -->
+<div id="appsViewBeatBandit" class="subview-beat-bandit">
+    
+    <!-- Row 1: Top Navigation Bar: Back Button + Start Beat Bandit App Toggle + Track Pill -->
+    <div class="bb-header-bar">
+        <button id="bbBackBtn" class="btn-action btn-back bb-back-btn">
+            ◀ BACK
+        </button>
+        <button id="bbAppToggleBtn" class="btn-action btn-bb-toggle">
+            <span id="bbAppToggleBtnText">🎧 START BEAT BANDIT</span>
+            <span id="bbAppToggleBtnSub" class="bb-toggle-sub">Audio Choreography & Timeline Engine</span>
+        </button>
+        <div id="bbHeaderTrackPill" class="bb-header-track-pill">
+            🎵 <span id="bbHeaderTrackTitle" class="bb-header-track-title">Track</span>
+        </div>
+    </div>
+
+    <!-- Row 2: Studio SubTabs Navigation Bar -->
+    <div class="bb-subtabs-bar">
+        <button id="bbNavPlayer" class="btn-action bb-nav-btn active">
+            🎧 PLAYER
+        </button>
+        <button id="bbNavTimeline" class="btn-action bb-nav-btn">
+            🎬 TIMELINE
+        </button>
+        <button id="bbNavPoses" class="btn-action bb-nav-btn">
+            💃 POSES
+        </button>
+        <button id="bbNavSettings" class="btn-action bb-nav-btn">
+            ⚙️ SETTINGS
+        </button>
+    </div>
+
+    <!-- SUB-VIEW 1: PLAYER HUD -->
+    <div id="bbSubViewPlayer" class="bb-subview-player">
+        <!-- YouTube URL Input & Action Row (36px height) -->
+        <div class="bb-url-row">
+            <input type="text" id="bbUrlInput" placeholder="Paste YouTube / YouTube Music URL..." value="https://youtu.be/_uu_izpVSEc?si=X62QxvffzOgTJNW9" class="bb-url-input">
+            <button id="bbFetchBtn" class="btn-action bb-fetch-btn">
+                LOAD
+            </button>
+        </div>
+
+        <!-- Songs 2x2 Grid (2/3 width) + DANCE/STOP Button (1/3 width) (155px height) -->
+        <div class="bb-player-middle-row">
+            <!-- Left: 2x2 Songs Box -->
+            <div class="bb-tracks-box">
+                <div class="bb-tracks-hdr">
+                    <span class="bb-tracks-title">AUDIO TRACKS</span>
+                    <button id="bbPageBtn" class="btn-action bb-tracks-page-btn">NEXT ⏭️</button>
+                </div>
+                <div id="bbTracksList" class="bb-tracks-grid">
+                    <!-- Dynamically loaded -->
+                </div>
+            </div>
+
+            <!-- Right: Big DANCE / STOP Button -->
+            <button id="bbMainDanceBtn" class="btn-action btn-bb-dance">
+                <span id="bbMainDanceIcon" class="bb-dance-icon">⚡</span>
+                <span id="bbMainDanceText">DANCE</span>
+            </button>
+        </div>
+
+        <!-- Performance HUD -->
+        <div class="bb-perf-hud">
+            <div class="bb-perf-hdr">
+                <div class="bb-perf-track-group">
+                    <span id="bbTrackTitle" class="bb-perf-track-title">Soda Pop</span>
+                    <span id="bbTrackArtist" class="bb-perf-track-artist">Saja Boys</span>
+                </div>
+                <div class="bb-perf-status-group">
+                    <span id="bbBeatCounter" class="bb-beat-counter">Beat 0/0</span>
+                    <span id="bbStateBadge" class="bb-state-badge">IDLE</span>
+                </div>
+            </div>
+
+            <!-- Progress Bar -->
+            <div class="bb-progress-bar-wrap">
+                <div id="bbProgressBar" class="bb-progress-bar"></div>
+            </div>
+
+            <!-- 4 Live Telemetry Chips -->
+            <div class="bb-chips-grid">
+                <div class="bb-chip-card">
+                    <span class="bb-chip-label">TEMPO</span>
+                    <strong id="bbBpmDisplay" class="bb-chip-val val-gantry">-- BPM</strong>
+                </div>
+                <div class="bb-chip-card">
+                    <span class="bb-chip-label">VOCAL JAW</span>
+                    <strong id="bbJawDisplay" class="bb-chip-val val-magenta">0%</strong>
+                </div>
+                <div class="bb-chip-card">
+                    <span class="bb-chip-label">PEDESTAL</span>
+                    <strong id="bbS7Display" class="bb-chip-val val-active-green">0.0°</strong>
+                </div>
+                <div class="bb-chip-card">
+                    <span class="bb-chip-label">MOVE</span>
+                    <strong id="bbMoveDisplay" class="bb-chip-val val-pedestal bb-chip-truncate">Rest Stance</strong>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- SUB-VIEW 2: MULTI-TRACK TIMELINE STUDIO -->
+    <div id="bbSubViewTimeline" class="bb-subview-timeline">
+        <!-- Timeline Toolbar (2x Taller Controls Box: 64px) -->
+        <div class="bb-timeline-toolbar">
+            <!-- Left: Time Readout & In/Out Range Badge -->
+            <div class="bb-toolbar-time-group">
+                <span id="bbTimelineTimeDisplay" class="bb-time-display">⏱️ 0:00.0</span>
+                <span id="bbTimelineRangeDisplay" class="bb-range-display">IN: -- | OUT: --</span>
+                <div class="bb-zoom-btns">
+                    <button id="bbZoomOutBtn" class="btn-action btn-bb-zoom">🔍 -</button>
+                    <button id="bbZoomInBtn" class="btn-action btn-bb-zoom">🔍 +</button>
+                </div>
+            </div>
+
+            <!-- Center: Transport & In/Out Buttons -->
+            <div class="bb-toolbar-transport-group">
+                <button id="bbRewindBtn" class="bb-transport-btn bb-transport-btn-sm" title="Rewind to start or IN">⏪</button>
+                <button id="bbPlaySectionBtn" class="bb-transport-btn btn-play" title="Play section or from playhead">▶️ PLAY</button>
+                <button id="bbStopChoreoBtn" class="bb-transport-btn btn-stop" title="Stop playback & reset arm">⏹️ STOP</button>
+                <button id="bbLoopSectionBtn" class="bb-transport-btn btn-loop bb-transport-btn-sm" title="Toggle section loop">🔁</button>
+                <button id="bbSetInBtn" class="bb-transport-btn btn-bb-transport-in" title="Set IN marker at playhead">🚩 IN</button>
+                <button id="bbSetOutBtn" class="bb-transport-btn btn-bb-transport-out" title="Set OUT marker at playhead">🏁 OUT</button>
+                <button id="bbClearInOutBtn" class="bb-transport-btn btn-bb-transport-clear" title="Clear IN/OUT range">✕</button>
+            </div>
+
+            <!-- Right: Actions -->
+            <div class="bb-toolbar-actions-group">
+                <button id="bbAddMoveBtn" class="btn-action btn-bb-add-move">
+                    ➕ MOVE
+                </button>
+                <button id="bbAutoChoreoBtn" class="btn-action btn-bb-auto-choreo">
+                    ⚡ AUTO
+                </button>
+                <button id="bbSaveChoreoBtn" class="btn-action btn-bb-save-choreo">
+                    💾 SAVE
+                </button>
+            </div>
+        </div>
+
+        <!-- Timeline Multi-Track Canvas Area -->
+        <div id="bbTimelineScrollContainer" class="bb-timeline-scroll-container">
+            <!-- Timeline Content (dynamically sized based on duration * pixelsPerSec) -->
+            <div id="bbTimelineTrackCanvas" class="bb-timeline-track-canvas">
+                <!-- Separated 2-Level Ruler: Level 1 Time Ticks (18px) & Level 2 Musical Sections (20px) -->
+                <div id="bbTimelineRulerTicks" class="bb-ruler-ticks-row"></div>
+                <div id="bbTimelineRulerSections" class="bb-ruler-sec-row"></div>
+                
+                <!-- Shaded Section Highlight Overlay -->
+                <div id="bbSectionHighlight" class="bb-section-highlight"></div>
+
+                <!-- In / Out Markers -->
+                <div id="bbInMarker" class="bb-in-marker"></div>
+                <div id="bbOutMarker" class="bb-out-marker"></div>
+
+                <!-- Audio Waveform Lane (Amplitude Envelopes & Sub-Bass Drops) -->
+                <div class="bb-track-row bb-waveform-row" id="bbTrackRowWaveform">
+                    <div class="bb-track-label bb-track-label-audio">AUDIO<br>WAVE</div>
+                    <div class="bb-track-lane bb-waveform-lane" id="bbLaneWaveform">
+                        <canvas id="bbWaveformCanvas" class="bb-waveform-canvas"></canvas>
+                    </div>
+                </div>
+
+                <!-- Vocal Energy Lane (50 Hz Neural MMDenseLSTM Envelope) -->
+                <div class="bb-track-row bb-waveform-row bb-vocal-row" id="bbTrackRowVocalWaveform">
+                    <div class="bb-track-label bb-track-label-vocal">VOCAL<br>ENERGY</div>
+                    <div class="bb-track-lane bb-waveform-lane" id="bbLaneVocalWaveform">
+                        <canvas id="bbVocalWaveformCanvas" class="bb-waveform-canvas"></canvas>
+                    </div>
+                </div>
+
+                <!-- Lyrics Lane (Pink Female / Blue Male / Grey Breath Blocks) -->
+                <div class="bb-track-row bb-lyrics-row" id="bbTrackRowLyrics">
+                    <div class="bb-track-label bb-track-label-lyrics">LYRICS</div>
+                    <div class="bb-track-lane" id="bbLaneLyrics"></div>
+                </div>
+
+                <!-- Lane 1: Spine & Elevation (Servos 2-4) -->
+                <div class="bb-track-row" id="bbTrackRowBody">
+                    <div class="bb-track-label">SPINE (S2-4)</div>
+                    <div class="bb-track-lane" id="bbLaneBody"></div>
+                </div>
+                <!-- Lane 2: Gantry Rail (Servo 8) -->
+                <div class="bb-track-row" id="bbTrackRowS8">
+                    <div class="bb-track-label">GANTRY (S8)</div>
+                    <div class="bb-track-lane" id="bbLaneS8"></div>
+                </div>
+                <!-- Lane 3: Pedestal Facing (Servo 7) -->
+                <div class="bb-track-row" id="bbTrackRowS7">
+                    <div class="bb-track-label">PEDESTAL (S7)</div>
+                    <div class="bb-track-lane" id="bbLaneS7"></div>
+                </div>
+                <!-- Lane 4: Torso Pan & Groove Modifier (Servo 1) -->
+                <div class="bb-track-row" id="bbTrackRowS1">
+                    <div class="bb-track-label val-amber-gold">GROOVE (S1)</div>
+                    <div class="bb-track-lane" id="bbLaneS1"></div>
+                </div>
+                <!-- Lane 5: Head Attitude / Tilt (Servo 5) -->
+                <div class="bb-track-row" id="bbTrackRowS5">
+                    <div class="bb-track-label val-teal">TILT (S5)</div>
+                    <div class="bb-track-lane" id="bbLaneS5"></div>
+                </div>
+                <!-- Lane 6: Lip-Sync Jaw (Servo 6) -->
+                <div class="bb-track-row" id="bbTrackRowHeadJaw">
+                    <div class="bb-track-label val-pink">JAW (S6)</div>
+                    <div class="bb-track-lane" id="bbLaneHeadJaw"></div>
+                </div>
+
+                <!-- Draggable / Visual Playhead Line -->
+                <div id="bbPlayheadLine" class="bb-playhead-line">
+                    <div class="bb-playhead-head"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Movement Block Inspector Drawer (Expanded Height 130px) -->
+        <div id="bbInspectorDrawer" class="bb-inspector-drawer">
+            <div class="bb-inspector-header">
+                <div class="bb-inspector-title-group">
+                    <span id="bbInspectorTypeBadge" class="bb-inspector-badge">BODY POSE</span>
+                    <input type="text" id="bbInspectorNameInput" class="bb-inspector-input">
+                </div>
+                <div class="bb-inspector-btn-group">
+                    <button id="bbInspectorPreviewBtn" class="btn-action btn-bb-insp-preview">👁️ PREVIEW</button>
+                    <button id="bbInspectorDuplicateBtn" class="btn-action btn-bb-insp-dup">📋 DUP</button>
+                    <button id="bbInspectorDeleteBtn" class="btn-action btn-bb-insp-del">🗑️ DELETE</button>
+                    <button id="bbInspectorCloseBtn" class="btn-action btn-bb-insp-close">✕</button>
+                </div>
+            </div>
+
+            <!-- Timing & Values Row -->
+            <div id="bbInspectorDynamicControls" class="bb-inspector-controls">
+                <!-- Dynamic controls injected via JavaScript based on channel -->
+            </div>
+        </div>
+    </div>
+
+    <!-- SUB-VIEW 3: DANCE POSES STUDIO -->
+    <div id="bbSubViewPoses" class="bb-subview-poses">
+        <div class="bb-poses-layout">
+            <!-- Left: Poses List -->
+            <div class="bb-poses-left-col">
+                <div class="bb-poses-hdr">
+                    <span class="bb-poses-hdr-title">DANCE POSES</span>
+                    <button id="bbNewPoseBtn" class="btn-action btn-bb-new-pose">+ NEW</button>
+                </div>
+                <div id="bbPosesListContainer" class="bb-poses-list">
+                    <!-- Dynamic poses list -->
+                </div>
+            </div>
+
+            <!-- Right: 5 Joint Sliders & Live Preview Controls -->
+            <div class="bb-poses-right-col">
+                <div class="bb-pose-editor-hdr">
+                    <div class="bb-pose-title-group">
+                        <span class="bb-pose-label">EDITING:</span>
+                        <strong id="bbCurrentPoseNameDisplay" class="bb-pose-name">STAND</strong>
+                    </div>
+                    <div class="bb-pose-actions">
+                        <button id="bbPreviewPoseBtn" class="btn-action btn-bb-preview-arm">👁️ PREVIEW ON ARM</button>
+                        <button id="bbCapturePoseBtn" class="btn-action btn-bb-capture-arm">🦾 CAPTURE FROM ARM</button>
+                        <button id="bbSavePoseBtn" class="btn-action btn-bb-save-pose">💾 SAVE POSE</button>
+                    </div>
+                </div>
+
+                <!-- 5 Joint Sliders (Clean 0-100%) -->
+                <div class="bb-pose-sliders-grid">
+                    <div class="pose-joint-box">
+                        <div class="pose-joint-hdr"><span>Motor 1 (Shoulder Pan)</span><span id="bbValPan">50.0%</span></div>
+                        <input type="range" id="bbSliderPan" min="0" max="100" step="0.5" value="50.0">
+                    </div>
+                    <div class="pose-joint-box">
+                        <div class="pose-joint-hdr"><span>Motor 2 (Shoulder Lift)</span><span id="bbValLift">28.4%</span></div>
+                        <input type="range" id="bbSliderLift" min="0" max="100" step="0.5" value="28.4">
+                    </div>
+                    <div class="pose-joint-box">
+                        <div class="pose-joint-hdr"><span>Motor 3 (Elbow Flex)</span><span id="bbValElbow">37.2%</span></div>
+                        <input type="range" id="bbSliderElbow" min="0" max="100" step="0.5" value="37.2">
+                    </div>
+                    <div class="pose-joint-box">
+                        <div class="pose-joint-hdr"><span>Motor 4 (Wrist Flex)</span><span id="bbValWristFlex">78.3%</span></div>
+                        <input type="range" id="bbSliderWristFlex" min="0" max="100" step="0.5" value="78.3">
+                    </div>
+                    <div class="pose-joint-box pose-joint-span2">
+                        <div class="pose-joint-hdr"><span>Motor 5 (Wrist Roll)</span><span id="bbValWristRoll">50.0%</span></div>
+                        <input type="range" id="bbSliderWristRoll" min="0" max="100" step="0.5" value="50.0">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- SUB-VIEW 4: SETTINGS & KINEMATICS CONFIG -->
+    <div id="bbSubViewSettings" class="bb-subview-settings">
+        <div class="bb-settings-hdr">
+            <span class="bb-settings-title">⚙️ CHOREOGRAPHY & KINEMATICS SETTINGS</span>
+            <div class="bb-settings-actions">
+                <button id="bbResetSettingsBtn" class="btn-action btn-bb-defaults">🔄 DEFAULTS</button>
+                <button id="bbSaveSettingsBtn" class="btn-action btn-bb-recompile">💾 SAVE & RECOMPILE</button>
+            </div>
+        </div>
+
+        <div class="bb-settings-scroll">
+            <!-- Section 1: Pedestal & Spatial Staging (S7 & S1) -->
+            <div class="bb-settings-card">
+                <div class="bb-settings-card-hdr val-gantry">
+                    🎡 PEDESTAL (S7) & TORSO (S1) STAGING
+                </div>
+                <div class="bb-settings-2col">
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-gantry">VOCAL SHIFT CHANCE</span><span id="bbValPedShiftProb">30%</span></div>
+                        <input type="range" id="bbSliderPedShiftProb" min="0" max="100" step="5" value="30" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-gantry">AUDIENCE COUNTER-PAN</span><span id="bbValTorsoCounterProb">80%</span></div>
+                        <input type="range" id="bbSliderTorsoCounterProb" min="0" max="100" step="5" value="80" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-gantry">SHIFT LEFT ROM</span><span id="bbValPedLeftRom">42.0%</span></div>
+                        <input type="range" id="bbSliderPedLeftRom" min="20" max="48" step="1" value="42" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-gantry">SHIFT RIGHT ROM</span><span id="bbValPedRightRom">58.0%</span></div>
+                        <input type="range" id="bbSliderPedRightRom" min="52" max="80" step="1" value="58" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-amber-gold">GROOVE CHANCE</span><span id="bbValGrooveProb">40%</span></div>
+                        <input type="range" id="bbSliderGrooveProb" min="0" max="100" step="5" value="40" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-amber-gold">GROOVE INTENSITY (HOLD)</span><span id="bbValGrooveHold">50%</span></div>
+                        <input type="range" id="bbSliderGrooveHold" min="0" max="100" step="5" value="50" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-amber-gold">GROOVE INTENSITY (GLIDE)</span><span id="bbValGrooveGlide">35%</span></div>
+                        <input type="range" id="bbSliderGrooveGlide" min="0" max="100" step="5" value="35" class="range-full">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 2: Gantry & Head Tilt (S8 & S5) -->
+            <div class="bb-settings-card">
+                <div class="bb-settings-card-hdr val-active-green">
+                    🛤️ GANTRY (S8) & HEAD TILT (S5)
+                </div>
+                <div class="bb-settings-2col">
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-active-green">GANTRY MOVE FREQUENCY</span><span id="bbValGantryProb">65%</span></div>
+                        <input type="range" id="bbSliderGantryProb" min="10" max="100" step="5" value="65" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-active-green">GANTRY DROP SPEED</span><span id="bbValGantryDropSpd">700</span></div>
+                        <input type="range" id="bbSliderGantryDropSpd" min="300" max="1000" step="50" value="700" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-purple">HEAD TILT CENTER CHANCE</span><span id="bbValHeadTiltCenterProb">70%</span></div>
+                        <input type="range" id="bbSliderHeadTiltCenterProb" min="0" max="100" step="5" value="70" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-purple">HEAD TILT SNAP CHANCE</span><span id="bbValHeadTiltSnapProb">20%</span></div>
+                        <input type="range" id="bbSliderHeadTiltSnapProb" min="0" max="100" step="5" value="20" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-purple">HEAD TILT SNAP ROM</span><span id="bbValHeadTiltRom">42% / 58%</span></div>
+                        <input type="range" id="bbSliderHeadTiltRom" min="4" max="20" step="1" value="8" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-purple">CONTINUOUS ROLL SWEEP</span><span id="bbValHeadRollSweep">8.0%</span></div>
+                        <input type="range" id="bbSliderHeadRollSweep" min="0" max="15" step="0.5" value="8.0" class="range-full">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 3: Climax Posture & Phrasing -->
+            <div class="bb-settings-card">
+                <div class="bb-settings-card-hdr val-pedestal">
+                    🎭 POSTURE PHRASING & CLIMAX BUDGET
+                </div>
+                <div class="bb-settings-2col">
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-pedestal">MAX CLIMAX ARCHES</span><span id="bbValMaxArches">2</span></div>
+                        <input type="range" id="bbSliderMaxArches" min="0" max="4" step="1" value="2" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-pedestal">MIN BAR SEPARATION</span><span id="bbValMinSeparation">4 Bars</span></div>
+                        <input type="range" id="bbSliderMinSeparation" min="2" max="8" step="1" value="4" class="range-full">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 4: Audio Kinematics & Reactivity -->
+            <div class="bb-settings-card">
+                <div class="bb-settings-card-hdr val-magenta">
+                    🗣️ AUDIO KINEMATICS & REACTIVITY
+                </div>
+                <div class="bb-settings-2col">
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-magenta">🎤 JAW NOISE GATE</span><span id="bbValJawGate">0.18</span></div>
+                        <input type="range" id="bbSliderJawGate" min="0.05" max="0.50" step="0.01" value="0.18" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-magenta">🗣️ MAX JAW OPENING %</span><span id="bbValJawMax">45%</span></div>
+                        <input type="range" id="bbSliderJawMax" min="10" max="60" step="1" value="45" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-gantry">🎵 HEAD NOD DEPTH</span><span id="bbValNodDepth">6.0°</span></div>
+                        <input type="range" id="bbSliderNodDepth" min="0" max="20" step="0.5" value="6.0" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-purple">〰️ VIBRATO ROLL SWEEP</span><span id="bbValVibrato">20.0°</span></div>
+                        <input type="range" id="bbSliderVibrato" min="0" max="40" step="1" value="20" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-active-green">🛤️ GANTRY DEFAULT SPEED</span><span id="bbValGantrySpeed">800</span></div>
+                        <input type="range" id="bbSliderGantrySpeed" min="100" max="1200" step="50" value="800" class="range-full">
+                    </div>
+                    <div class="cfg-card">
+                        <div class="cfg-card-header"><span class="val-pedestal">🦾 UPPER BODY AGILITY ALPHA</span><span id="bbValAgility">0.35</span></div>
+                        <input type="range" id="bbSliderAgility" min="0.10" max="0.80" step="0.05" value="0.35" class="range-full">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<!-- AI Stage Director Multi-Turn Interactive Modal -->
+<div id="bbDirectorModal" class="bb-director-modal-backdrop">
+    <div class="bb-director-modal-content">
+        <!-- Header -->
+        <div class="director-modal-header">
+            <div class="director-header-group">
+                <span class="director-header-icon">🤖</span>
+                <div>
+                    <strong class="director-header-title">AI STAGE DIRECTOR</strong>
+                    <span class="director-header-sub">Powered by Ornith 35B • Multi-Turn Staging Pipeline</span>
+                </div>
+            </div>
+            <button id="bbDirectorCloseBtn" class="btn-action btn-director-close">✕</button>
+        </div>
+
+        <!-- Modal Body (Dynamic Step Flow) -->
+        <div id="bbDirectorBody" class="director-modal-body">
+            <!-- Step 1: Loading Initial Brief -->
+            <div id="bbDirectorLoadingView" class="director-loading-view">
+                <div class="bb-spinner"></div>
+                <span id="bbDirectorLoadingText" class="director-loading-text">Querying Ornith 35B on LM Studio...</span>
+            </div>
+
+            <!-- Step 2: Preliminary Brief Review & Feedback -->
+            <div id="bbDirectorBriefView" class="director-brief-view">
+                <!-- Song Brief Card -->
+                <div class="director-song-card">
+                    <div>
+                        <span id="bbDirectorSongTitle" class="director-song-title">Red Wine Supernova</span>
+                        <span id="bbDirectorSongMeta" class="director-song-meta">123 BPM • 3:12</span>
+                    </div>
+                    <span id="bbDirectorBriefBadge" class="director-brief-badge">PHASE 1: PROPOSAL</span>
+                </div>
+
+                <!-- Climax Candidates Box -->
+                <div class="director-climax-box">
+                    <span class="director-climax-hdr">PROPOSED CLIMAX CANDIDATES</span>
+                    <div id="bbDirectorClimaxList" class="director-climax-list">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+
+                <!-- Director Feedback Input Box -->
+                <div class="director-feedback-col">
+                    <span class="director-feedback-label">DIRECTOR ADJUSTMENT NOTES (FEEDBACK FOR ORNITH):</span>
+                    <textarea id="bbDirectorFeedbackInput" placeholder="Add specific adjustments for Ornith (e.g. 'Move climax to 2:51 on HEEEY', 'Keep wrist flex at 50% during backbend', 'Add wider gantry sweeps')..." class="director-feedback-input"></textarea>
+                </div>
+
+                <!-- Quick-Directive Chips -->
+                <div class="director-chips-row">
+                    <span class="director-chips-label">QUICK CHIPS:</span>
+                    <button class="btn-action bb-director-chip" data-text="Climax at 2:51 (171.0s) on 'HEEEY, ah!'. Safe 50% wrist flex on backbend.">🎯 Outro Climax (2:51)</button>
+                    <button class="btn-action bb-director-chip" data-text="Keep wrist flex at 50% during arch to prevent hyperextension.">🛡️ Safe Wrist Flex (50%)</button>
+                    <button class="btn-action bb-director-chip" data-text="Increase gantry sweep range across choruses.">⚡ Wider Stage Rail Sweeps</button>
+                    <button class="btn-action bb-director-chip" data-text="Add more energetic head nodding on beat.">🎵 Snappier Head Nodding</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal Footer Toolbar -->
+        <div class="director-footer">
+            <button id="bbDirectorCancelBtn" class="btn-action btn-director-cancel">
+                CANCEL
+            </button>
+            <div class="director-footer-actions">
+                <button id="bbDirectorAcceptBtn" class="btn-action btn-director-accept">
+                    ✅ ACCEPT AS-IS
+                </button>
+                <button id="bbDirectorGenerateBtn" class="btn-action btn-director-generate">
+                    ⚡ APPLY & SYNTHESIZE TIMELINE
+                </button>
+            </div>
+        </div>
+    </div>
+</div>

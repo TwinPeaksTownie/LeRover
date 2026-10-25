@@ -1,0 +1,139 @@
+{
+  "topology_mode": "STANDALONE_PI4B",
+  "endpoints": {
+    "master_backend": {
+      "host": "127.0.0.1",
+      "port": 8085
+    },
+    "touch_ui": {
+      "host": "127.0.0.1",
+      "port": 8082
+    },
+    "mac_teleop": {
+      "host": "192.168.0.149",
+      "port": 8086
+    },
+    "voice_bridge": {
+      "host": "192.168.0.194",
+      "port": 8058
+    },
+    "vosk_server": {
+      "host": "127.0.0.1",
+      "port": 8059
+    },
+    "vosk_websocket": {
+      "host": "127.0.0.1",
+      "port": 2700
+    },
+    "distance_telemetry": {
+      "host": "0.0.0.0",
+      "port": 8089
+    }
+  },
+  "hardware": {
+    "serial_port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5B41532189-if00",
+    "rover_serial_port": "/dev/serial/by-id/usb-Adafruit_KB2040_DF643CF013303739-if00",
+    "baudrate": 1000000,
+    "rover_baudrate": 115200,
+    "serial_retry_attempts": 3,
+    "reconnect_timeout_sec": 1.5,
+    "bus_reconnect_max_attempts": 5,
+    "bus_reconnect_backoff_sec": 0.25
+  },
+  "direct_ethernet": {
+    "pi4b_ip": "10.0.0.2",
+    "subnet": "10.0.0.0/24"
+  },
+  "wifi_defaults": {
+    "pi4b_ip": "192.168.0.86",
+    "mac_ip": "192.168.0.149",
+    "pc_ip": "192.168.0.194",
+    "pi4b_host": "raspberrypi.local",
+    "mac_host": "mac-mini.local",
+    "pc_host": "workstation.local"
+  },
+  "ports": {
+    "pi4b_http": 8082,
+    "pi4b_video": 8083,
+    "pi4b_audio_udp": 5004,
+    "mac_http": 8086,
+    "voice_bridge_http": 8058,
+    "vosk_server_port": 8059,
+    "vosk_websocket_port": 2700,
+    "teleop_zmq": 5555,
+    "teleop_zmq_heartbeat": 5556,
+    "servo_studio_http": 8086
+  },
+  "wifi_modes": {
+    "priority_list": [
+      {
+        "mode_name": "IPHONE_HOTSPOT",
+        "ssid": "iPhone",
+        "psk": "!H829palms",
+        "max_retries": 2,
+        "retry_delay_sec": 5,
+        "is_cloud_enabled": true
+      },
+      {
+        "mode_name": "HOME_WIFI",
+        "ssid": "Maestas Mansion",
+        "psk": "12290217",
+        "max_retries": 2,
+        "retry_delay_sec": 5,
+        "is_cloud_enabled": true
+      }
+    ],
+    "fallback_mode": {
+      "mode_name": "OFFLINE_DIRECT_ETH",
+      "description": "Standalone Direct Ethernet Bus (Local Only)",
+      "is_cloud_enabled": false
+    }
+  },
+  "auth": {
+    "pi4b_user": "carson",
+    "mac_user": "twinpeakstownie"
+  },
+  "deployment": {
+    "default_node": "pi4b",
+    "target_nodes": {
+      "pi4b": {
+        "host": "192.168.0.86",
+        "port": 22,
+        "username": "carson",
+        "key_path": "C:\\Users\\carso\\.ssh\\id_ed25519",
+        "connect_timeout_sec": 10,
+        "banner_timeout_sec": 15,
+        "max_retries": 3,
+        "retry_backoff_sec": 2,
+        "remote_base_dir": "/home/carson",
+        "path_mappings": {
+          "pi4b": "/home/carson/refactored_rover/pi4b",
+          "config": "/home/carson/refactored_rover/config",
+          "tools": "/home/carson/refactored_rover/tools",
+          "systemd_services": "/home/carson/refactored_rover/systemd_services"
+        },
+        "services": {
+          "backend": "backend.service",
+          "touchscreen": "touchscreen.service",
+          "touch_ui": "touch-ui.service",
+          "vosk": "vosk-server.service",
+          "joycon": "joycon-service.service"
+        },
+        "user_services": [
+          "touchscreen.service",
+          "touchscreen"
+        ],
+        "ui_file_indicators": [
+          "static/",
+          ".html",
+          ".js",
+          ".css"
+        ],
+        "ui_auto_restart_services": [
+          "backend",
+          "touchscreen"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "name": "joycon_app",
+  "title": "Joy-Con Driver",
+  "description": "Nintendo Switch Right Joy-Con teleoperation for Overlander-4 rover and aux actuators",
+  "version": "2.0.0",
+  "startup_pose": "sit",
+  "icon": "🎮",
+  "tags": ["teleop", "joycon", "rover", "aux"],
+  "hardware": {
+    "vendor_id": 1406,
+    "product_ids": {
+      "joycon_l": 8198,
+      "joycon_r": 8199,
+      "pro_controller": 8201
+    },
+    "mac_address": "5C:52:1E:1C:53:82",
+    "poll_rate_hz": 60,
+    "read_timeout_ms": 50,
+    "telemetry_write_rate_hz": 10,
+    "packet_timeout_sec": 3.0,
+    "reconnect_delay_sec": 1.0,
+    "pairing_search_delay_sec": 3.0,
+    "heartbeat_interval_sec": 1.0,
+    "init_step_delay_sec": 0.02
+  },
+  "pairing": {
+    "timeout_sec": 45,
+    "scan_timeout_sec": 10,
+    "auto_remove_stale": true,
+    "hard_reset_bluez": false,
+    "handshake_retries": 3
+  },
+  "control": {
+    "deadzone": 0.12,
+    "stick_center_default": 2048,
+    "stick_min_default": 0,
+    "stick_max_default": 4095,
+    "stick_span": 1400.0,
+    "warmup_frames": 25,
+    "auto_zero_samples": 20,
+    "speed_step_pct": 5,
+    "speed_step_cooldown_sec": 0.25,
+    "drive_send_interval_sec": 0.05,
+    "aux_lock_duration_sec": 0.6,
+    "pedestal_cooldown_sec": 0.4,
+    "lock_refresh_sec": 1.0,
+    "lock_priority": 10,
+    "http_timeout_sec": 0.5,
+    "idle_sleep_sec": 0.01,
+    "error_sleep_sec": 0.1
+  },
+  "imu": {
+    "accel_scale_g": 4096.0,
+    "gyro_scale_dps": 16.4,
+    "gyro_deadband_dps": 1.2,
+    "gyro_offset_default": [0, 0, 0],
+    "stationary_motion_threshold_g": 0.05
+  },
+  "gestures": {
+    "a_hold_sec": 2.0,
+    "b_hold_sec": 2.0,
+    "b_click_max_sec": 1.0,
+    "b_double_tap_sec": 0.40,
+    "arm_drivetrain_sec": 2.0,
+    "chord_abort_sec": 1.0,
+    "chord_click_suppress_sec": 0.5
+  },
+  "chimes": {
+    "app_start": "rover_arm_drivetrain",
+    "device_connect": "device_connect",
+    "disconnect": "disconnect",
+    "arm_rover": "rover_arm_drivetrain",
+    "mode_switch_rover": "mode_switch_rover",
+    "mode_switch_aux": "mode_switch_aux",
+    "speed_up": "correct",
+    "speed_down": "incorrect",
+    "chord_abort": "listener_abort_recording",
+    "app_exit_idle": "app_exit_idle",
+    "emergency_stop": "emergency_stop",
+    "runaway_stop": "emergency_stop"
+  }
+}

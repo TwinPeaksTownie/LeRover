@@ -1,0 +1,15 @@
+{
+  "gestures": {
+    "Y_CLICK": {
+      "action": "sigint"
+    },
+    "A_HOLD_2S": {
+      "action": "sigint_and_launch",
+      "target_app": "joycon_app"
+    },
+    "B_HOLD_2S": {
+      "action": "sigint_and_launch",
+      "target_app": "listener_app"
+    }
+  }
+}

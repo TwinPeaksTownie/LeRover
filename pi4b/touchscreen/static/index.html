@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes">
+    <title>Overlander 4 Touch Controller</title>
+    <link rel="stylesheet" href="./styles.css?v=4.4">
+</head>
+<body>
+
+    <!-- Top Application Bar -->
+    <header class="top-bar">
+        <div class="top-bar-left">
+            <button id="navHomeBtn" class="top-bar-btn" title="App Launcher">
+                <span class="top-bar-icon">🏠</span>
+                <span class="top-bar-btn-text">HOME</span>
+            </button>
+            <nav id="breadcrumbNav" class="top-bar-breadcrumbs">
+                <span class="crumb active" id="crumbRoot" data-tab="apps">APPS</span>
+            </nav>
+        </div>
+
+        <div class="top-bar-center">
+            <div id="topStatusPill" class="top-status-pill">
+                <span id="topStatusDot" class="status-led led-red"></span>
+                <span id="topStatusText">INITIALIZING...</span>
+            </div>
+            <div id="topVoltageBadge" class="voltage-badge voltage-badge-off">12V OFF</div>
+        </div>
+
+        <div class="top-bar-actions">
+            <button id="drawerToggleBtn" class="top-bar-btn btn-drawer" aria-expanded="false" title="Quick Controls (Gantry, Pedestal, Inputs)">
+                <span class="top-bar-icon">⚙️</span>
+                <span class="top-bar-btn-text">CONTROLS</span>
+            </button>
+
+            <button id="topBtnPower" class="top-bar-btn" title="Backend & Settings">
+                <span class="top-bar-icon">⚡</span>
+            </button>
+
+            <div id="topVoskIndicator" class="rail-status-pill" title="Vosk Standby Server (:8059)">
+                <span class="rail-status-icon">🎙️</span>
+                <span id="topVoskDot" class="status-led led-red"></span>
+                <span id="topVoskLabel" class="rail-status-label">VOSK</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+
+        <!-- TAB 1: ⚙️ GANTRY & PEDESTAL -->
+        <div id="panelGantry" class="tab-panel">
+            <div class="telemetry-bar">
+                <div id="sliderValDisplay" class="header-readout gantry-readout"><span class="val-pedestal">Pedestal: --°</span> <span class="val-separator">|</span> <span class="val-gantry">Gantry: --</span></div>
+            </div>
+
+            <div class="giant-grid gantry-grid">
+                <!-- Top Row: Orange Buttons for Pedestal Motor 7 (+/- 45 Deg Rotation) -->
+                <button id="pedestalLeftBtn" class="btn-action btn-orange btn-gantry-step">
+                    ↺ ROTATE PEDESTAL<br><span class="btn-sub-label">LEFT (-45°)</span>
+                </button>
+                <button id="pedestalRightBtn" class="btn-action btn-orange btn-gantry-step">
+                    ROTATE PEDESTAL ↻<br><span class="btn-sub-label">(+45°)</span>
+                </button>
+
+                <!-- Middle Row: Step Moves for LeSlide Gantry Motor 8 (500 Ticks) -->
+                <button id="gantryStepLeftBtn" class="btn-action btn-cyan btn-gantry-step">
+                    ◀ STEP LEFT<br><span class="btn-sub-label">(-500 TICKS)</span>
+                </button>
+                <button id="gantryStepRightBtn" class="btn-action btn-cyan btn-gantry-step">
+                    STEP RIGHT ▶<br><span class="btn-sub-label">(+500 TICKS)</span>
+                </button>
+
+                <!-- Bottom Row: Max Bounds & Center for LeSlide Gantry Motor 8 -->
+                <div class="gantry-bounds-row">
+                    <button id="gantryMaxLeftBtn" class="btn-action btn-cyan btn-gantry-bound">
+                        ⏪ MAX LEFT<br><span id="gantryMinSpan" class="btn-bound-sub">(MIN)</span>
+                    </button>
+                    <button id="gantryCenterBtn" class="btn-action btn-cyan btn-gantry-bound">
+                        ⏺ CENTER<br><span id="gantryCenterSpan" class="btn-bound-sub">(CENTER)</span>
+                    </button>
+                    <button id="gantryMaxRightBtn" class="btn-action btn-cyan btn-gantry-bound">
+                        MAX RIGHT ⏩<br><span id="gantryMaxSpan" class="btn-bound-sub">(MAX)</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 2: 🦾 TELEOP CONTROLLERS -->
+        <div id="panelControls" class="tab-panel">
+            <div class="telemetry-bar">
+                <div id="teleopStatus" class="header-readout teleop-readout">DAEMON RUNNING</div>
+            </div>
+
+            <div class="giant-grid teleop-grid">
+                <!-- Left: Leader -->
+                <button id="leaderBtn" class="btn-action btn-teleop">
+                    <span id="leaderBtnIcon" class="teleop-icon">🍎</span>
+                    <span id="leaderBtnText" class="teleop-text">START LEADER</span>
+                </button>
+                <!-- Right: Teleop -->
+                <button id="followerBtn" class="btn-action btn-teleop">
+                    <span id="followerBtnIcon" class="teleop-icon">🦾</span>
+                    <span id="followerBtnText" class="teleop-text">START TELEOP</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- TAB 3: 📱 ROBOT APPLICATIONS -->
+        <div id="panelApps" class="tab-panel active panel-apps-container">
+            <div class="telemetry-bar telemetry-bar-compact">
+                <div id="appsStatus" class="header-readout apps-status-readout">ROBOT APPS IDLE</div>
+            </div>
+
+            <!-- VIEW A: Touchscreen App Launcher Carousel -->
+            <div id="appsViewLauncher" class="apps-view-launcher">
+                <div id="appsCarouselWrapper" class="carousel-wrapper">
+                    <!-- Left Arrow Button -->
+                    <button id="carouselPrevBtn" class="carousel-arrow-btn prev" aria-label="Previous App">
+                        <span class="carousel-arrow-glyph">◀</span>
+                        <span class="carousel-arrow-label">PREV</span>
+                    </button>
+
+                    <!-- Central Hero Card Stage -->
+                    <div id="carouselStage" class="carousel-stage">
+                        <div class="carousel-hero-card">
+                            <div class="carousel-hero-header">
+                                <span class="carousel-hero-icon">🎮</span>
+                                <div class="carousel-hero-title-group">
+                                    <div class="carousel-hero-title">LOADING APPS...</div>
+                                    <div class="carousel-hero-desc">Connecting to app manager</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right Arrow Button -->
+                    <button id="carouselNextBtn" class="carousel-arrow-btn next" aria-label="Next App">
+                        <span class="carousel-arrow-glyph">▶</span>
+                        <span class="carousel-arrow-label">NEXT</span>
+                    </button>
+                </div>
+
+                <!-- Bottom Pagination Bar -->
+                <div id="carouselPagination" class="carousel-pagination">
+                    <div id="carouselDots" class="carousel-dots"></div>
+                    <div id="carouselCounter" class="carousel-counter">LOADING APPS...</div>
+                </div>
+            </div>
+
+            <!-- Per-App Modular View Mount Points (Loaded from ./views/*.html) -->
+            <div id="appMountPiranhaPose" style="display: contents;"></div>
+            <div id="appMountServoStudio" style="display: contents;"></div>
+            <div id="appMountBeatBandit" style="display: contents;"></div>
+            <div id="appMountListener" style="display: contents;"></div>
+            <div id="appMountSceneClient" style="display: contents;"></div>
+
+        </div>
+
+        <!-- TAB 4: ⚡ BACKEND & TOOLS -->
+        <div id="panelPower" class="tab-panel panel-apps-container">
+            <div class="telemetry-bar telemetry-bar-compact">
+                <div id="powerStatus" class="header-readout power-readout">ROBOT BACKEND ACTIVE</div>
+            </div>
+
+            <!-- VIEW 1: Main 2-Button Backend Launcher -->
+            <div id="backendViewMain" class="backend-view-main">
+                <button id="backendPowerMenuBtn" class="btn-action btn-backend-launcher-power">
+                    <span class="backend-launcher-icon">⚡</span>
+                    <div class="backend-launcher-body">
+                        <div class="backend-launcher-title-power">POWER MANAGEMENT</div>
+                        <div class="backend-launcher-desc-power">Restart Robot Backend, Network Hotspot, Stop All Processes</div>
+                    </div>
+                </button>
+
+                <button id="backendConfigMenuBtn" class="btn-action btn-backend-launcher-config">
+                    <span class="backend-launcher-icon">⚙️</span>
+                    <div class="backend-launcher-body">
+                        <div class="backend-launcher-title-config">CONFIG</div>
+                        <div class="backend-launcher-desc-config">Volume Overrides, Clack Gate, Throttle Cap & Arm Speed</div>
+                    </div>
+                </button>
+            </div>
+
+            <!-- VIEW 2: Power Management Sub-View -->
+            <div id="backendViewPower" class="backend-view-power">
+                <div class="subview-header-bar">
+                    <button id="powerBackBtn" class="btn-action btn-back btn-back-action">
+                        ◀ BACK
+                    </button>
+                    <div class="power-header-title">
+                        ⚡ POWER MANAGEMENT
+                    </div>
+                </div>
+
+                <div class="giant-grid power-grid">
+                    <button id="pairJoyconBtn" class="btn-action btn-power-pair">
+                        <span id="pairJoyconBtnText">🎮 RE-PAIR JOY-CON</span>
+                        <span id="pairJoyconBtnSub" class="power-sub-cyan">(HOLD RAIL SYNC)</span>
+                    </button>
+                    <button id="wifiRestoreBtn" class="btn-action btn-cyan btn-power-wifi-restore">
+                        📡 RESTORE WI-FI
+                        <span class="power-sub-green">(RECONNECT NETWORK)</span>
+                    </button>
+                    <button id="connectHotspotBtn" class="btn-action btn-power-hotspot">
+                        <span id="connectHotspotBtnText">📱 CONNECT HOTSPOT</span>
+                        <span id="connectHotspotBtnSub" class="power-sub-purple">(FORCE IPHONE WI-FI)</span>
+                    </button>
+                    <button id="wifiDisableBtn" class="btn-action btn-orange btn-power-wifi-disable">
+                        🚫 TEST OFFLINE
+                        <span class="power-sub-amber">(DISABLE WI-FI 10M)</span>
+                    </button>
+                    <button id="masterDaemonBtn" class="btn-action btn-cyan btn-power-master-daemon">
+                        <span id="masterDaemonBtnText">🤖 RESTART ROBOT BACKEND</span>
+                        <span id="masterDaemonBtnSub" class="power-sub-peach">(UNIFIED SERVICE)</span>
+                    </button>
+                    <button id="disarmAllBtn" class="btn-action btn-red btn-power-disarm">
+                        <span id="disarmAllBtnText">🛑 DISARM & STOP PROCESSES</span>
+                        <span id="disarmAllBtnSub" class="power-sub-red">(DISARM)</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- VIEW 3: Config Sub-View -->
+            <div id="backendViewConfig" class="backend-view-config">
+                <div class="subview-header-bar">
+                    <button id="configBackBtn" class="btn-action btn-back btn-back-action">
+                        ◀ BACK
+                    </button>
+                    <div class="config-header-title">
+                        ⚙️ SYSTEM CONFIGURATION
+                    </div>
+                </div>
+
+                <div class="config-layout">
+                    <!-- Left: 2x2 Grid of Selectable Cards -->
+                    <div class="config-grid">
+                        <!-- Config 1: Volume -->
+                        <div id="cfgCardVol" class="cfg-card cfg-selectable" data-cfg-key="volume_pct">
+                            <div class="cfg-card-header">
+                                <span class="cfg-title-green">🔊 SPEAKER VOLUME</span>
+                                <span id="cfgVolVal" class="cfg-val-readout">100%</span>
+                            </div>
+                            <div class="cfg-grid cfg-grid-4col">
+                                <button id="cfgVol50" class="btn-action cfg-btn">50%</button>
+                                <button id="cfgVol75" class="btn-action cfg-btn">75%</button>
+                                <button id="cfgVol100" class="btn-action cfg-btn">100%</button>
+                                <button id="cfgVol150" class="btn-action cfg-btn">150% 🚀</button>
+                            </div>
+                        </div>
+
+                        <!-- Config 2: Rover Max Speed -->
+                        <div id="cfgCardSpeed" class="cfg-card cfg-selectable" data-cfg-key="rover_max_speed_pct">
+                            <div class="cfg-card-header">
+                                <span class="cfg-title-cyan">🏎️ ROVER MAX SPEED</span>
+                                <span id="cfgSpeedVal" class="cfg-val-readout">35% (175µs)</span>
+                            </div>
+                            <div class="cfg-grid cfg-grid-4col">
+                                <button id="cfgSpeed35" class="btn-action cfg-btn">35%</button>
+                                <button id="cfgSpeed50" class="btn-action cfg-btn">50%</button>
+                                <button id="cfgSpeed70" class="btn-action cfg-btn">70%</button>
+                                <button id="cfgSpeed100" class="btn-action cfg-btn">100%</button>
+                            </div>
+                        </div>
+
+                        <!-- Config 3: Arm Move Speed -->
+                        <div id="cfgCardArm" class="cfg-card cfg-selectable" data-cfg-key="arm_speed_sec">
+                            <div class="cfg-card-header">
+                                <span class="cfg-title-magenta">🦾 ARM MOVE SPEED</span>
+                                <span id="cfgArmVal" class="cfg-val-readout">1.0s</span>
+                            </div>
+                            <div class="cfg-grid cfg-grid-4col">
+                                <button id="cfgArm03" class="btn-action cfg-btn">0.3s</button>
+                                <button id="cfgArm06" class="btn-action cfg-btn">0.6s</button>
+                                <button id="cfgArm10" class="btn-action cfg-btn">1.0s</button>
+                                <button id="cfgArm15" class="btn-action cfg-btn">1.5s</button>
+                            </div>
+                        </div>
+
+                        <!-- Config 4: Sensitivity Threshold -->
+                        <div id="cfgCardSens" class="cfg-card cfg-selectable" data-cfg-key="clack_threshold">
+                            <div class="cfg-card-header">
+                                <span class="cfg-title-amber">🎤 SENSITIVITY GATE</span>
+                                <span id="cfgSensVal" class="cfg-val-readout">5200</span>
+                            </div>
+                            <div class="cfg-grid cfg-grid-3col">
+                                <button id="cfgSensLow" class="btn-action cfg-btn">Low</button>
+                                <button id="cfgSensNorm" class="btn-action cfg-btn">Normal</button>
+                                <button id="cfgSensHi" class="btn-action cfg-btn">Hi</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right: Massive 50% Height Stepper Buttons -->
+                    <div class="cfg-stepper-col">
+                        <button id="cfgStepUpBtn" class="btn-action cfg-step-btn cfg-step-up cfg-step-btn-flex">
+                            <span class="cfg-step-arrow">▲</span>
+                            <span class="cfg-step-label">+5%</span>
+                            <span class="cfg-step-sub">STEP UP</span>
+                        </button>
+                        <button id="cfgStepDownBtn" class="btn-action cfg-step-btn cfg-step-down cfg-step-btn-flex">
+                            <span class="cfg-step-arrow">▼</span>
+                            <span class="cfg-step-label">-5%</span>
+                            <span class="cfg-step-sub">STEP DOWN</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- Quick-Control Drawer Backdrop -->
+    <div id="drawerBackdrop" class="drawer-backdrop" aria-hidden="true"></div>
+
+    <!-- Quick-Control Drawer (Universal Bottom Slide-up) -->
+    <aside id="quickControlDrawer" class="control-drawer" aria-hidden="true">
+        <div class="drawer-handle-bar">
+            <div class="drawer-drag-pill"></div>
+            <div class="drawer-title">⚙️ QUICK CONTROLS & INPUTS</div>
+            <button id="drawerCloseBtn" class="drawer-close-btn" title="Close Controls">✕</button>
+        </div>
+
+        <div class="drawer-content">
+            <!-- SECTION A: GANTRY & PEDESTAL AUX CONTROLS -->
+            <div class="drawer-section">
+                <div class="drawer-section-header">
+                    <span class="drawer-section-title">🎡 PEDESTAL (S7) & 🛤️ GANTRY (S8)</span>
+                    <div id="drawerSliderValDisplay" class="drawer-readout"><span class="drawer-val-pedestal">Ped: --°</span> | <span class="drawer-val-gantry">Gantry: --</span></div>
+                </div>
+
+                <div class="drawer-controls-grid">
+                    <!-- Pedestal Rotation Buttons -->
+                    <button id="drawerPedLeftBtn" class="btn-action btn-orange drawer-btn">
+                        ↺ PEDESTAL LEFT (-45°)
+                    </button>
+                    <button id="drawerPedRightBtn" class="btn-action btn-orange drawer-btn">
+                        PEDESTAL RIGHT (+45°) ↻
+                    </button>
+
+                    <!-- Gantry Step Buttons -->
+                    <button id="drawerGantryStepLeftBtn" class="btn-action btn-cyan drawer-btn">
+                        ◀ GANTRY (-500 TICKS)
+                    </button>
+                    <button id="drawerGantryStepRightBtn" class="btn-action btn-cyan drawer-btn">
+                        GANTRY (+500 TICKS) ▶
+                    </button>
+
+                    <!-- Gantry Bounds / Center -->
+                    <div class="drawer-btn-triplet">
+                        <button id="drawerGantryMaxLeftBtn" class="btn-action btn-cyan drawer-btn-sm">
+                            ⏪ MAX LEFT
+                        </button>
+                        <button id="drawerGantryCenterBtn" class="btn-action btn-cyan drawer-btn-sm">
+                            ⏺ CENTER
+                        </button>
+                        <button id="drawerGantryMaxRightBtn" class="btn-action btn-cyan drawer-btn-sm">
+                            MAX RIGHT ⏩
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SECTION B: TELEOP & CONTROLLER MODALITIES -->
+            <div class="drawer-section">
+                <div class="drawer-section-header">
+                    <span class="drawer-section-title">🎮 INPUT CONTROLLERS & TELEOPERATION</span>
+                    <div id="drawerTeleopStatus" class="drawer-readout drawer-teleop-status">DAEMON ACTIVE</div>
+                </div>
+
+                <div class="drawer-teleop-row">
+                    <button id="drawerLeaderBtn" class="btn-action drawer-teleop-btn">
+                        <span id="drawerLeaderIcon" class="drawer-teleop-icon">🍎</span>
+                        <span id="drawerLeaderText">START LEADER</span>
+                    </button>
+                    <button id="drawerFollowerBtn" class="btn-action drawer-teleop-btn">
+                        <span id="drawerFollowerIcon" class="drawer-teleop-icon">🦾</span>
+                        <span id="drawerFollowerText">START TELEOP</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Main ES Module Entry Point -->
+    <script type="module" src="./js/app.js?v=4.5"></script>
+</body>
+</html>

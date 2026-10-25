@@ -1,0 +1,10 @@
+{
+  "host": "0.0.0.0",
+  "port": 8059,
+  "websocket_port": 2700,
+  "model_path": "/home/carson/models/vosk-model-en-us-0.22",
+  "sample_rate": 16000,
+  "timeout_sec": 300,
+  "auto_start_on_boot": true,
+  "service_name": "vosk-server.service"
+}

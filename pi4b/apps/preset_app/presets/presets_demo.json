@@ -1,0 +1,80 @@
+{
+  "pose_1": {
+    "timestamp": 1787353369.445704,
+    "normalized": {
+      "shoulder_pan": 49.8,
+      "shoulder_lift": 19.34,
+      "elbow_flex": 54.45,
+      "wrist_flex": 84.72,
+      "wrist_roll": 50.13,
+      "gripper": 9.0
+    },
+    "raw_ticks": {
+      "1": 2095,
+      "2": 1371,
+      "3": 1341,
+      "4": 2785,
+      "5": 1985,
+      "6": 1586
+    },
+    "aux": {
+      "7": 2048,
+      "8": 3300
+    }
+  },
+  "lunge": {
+    "timestamp": 1787354630.409301,
+    "normalized": {
+      "shoulder_pan": 29.98,
+      "shoulder_lift": 19.38,
+      "elbow_flex": 97.11,
+      "wrist_flex": 30.85,
+      "wrist_roll": 50.26,
+      "gripper": 41.04
+    },
+    "raw_ticks": {
+      "1": 1557,
+      "2": 1372,
+      "3": 2271,
+      "4": 1526,
+      "5": 1990,
+      "6": 2049
+    },
+    "aux": {
+      "7": 2048,
+      "8": 3300
+    }
+  },
+  "ready": {
+    "timestamp": 1724240002.0,
+    "normalized": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 37.5,
+      "elbow_flex": 72.5,
+      "wrist_flex": 40.0,
+      "wrist_roll": 50.0,
+      "gripper": 20.0
+    },
+    "raw_ticks": {},
+    "aux": {
+      "7": 2048,
+      "8": 3300
+    }
+  },
+  "roar": {
+    "timestamp": 1724240003.0,
+    "normalized": {
+      "shoulder_pan": 50.0,
+      "shoulder_lift": 25.0,
+      "elbow_flex": 80.0,
+      "wrist_flex": 25.0,
+      "wrist_roll": 50.0,
+      "gripper": 100.0
+    },
+    "raw_ticks": {},
+    "aux": {
+      "7": 2048,
+      "8": 3300
+    }
+  }
+}
