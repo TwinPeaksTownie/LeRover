@@ -57,10 +57,10 @@ try:
 except Exception:
     light_pin = None
 
-light_pulse_until = 0.0
+light_pulse_until = -10.0
 
 def decode_sbus(packet):
-    if len(packet) < 25 or packet[0] != 0x0F:
+    if len(packet) < 25 or packet[0] != 0x0F or packet[23] != 0x00 or packet[24] != 0x00:
         return None
     channels = [0] * 16
     channels[0]  = ((packet[1]       | packet[2] << 8) & 0x07FF)
@@ -75,13 +75,13 @@ def decode_sbus(packet):
 
 # State variables
 packet_buf = bytearray()
-last_valid_packet_time = 0.0
-latest_channels = [1000] * 16
+last_valid_packet_time = -10.0
+latest_channels = [992] * 16
 sbus_active = False
 
 web_left_pulse = 1500
 web_right_pulse = 1500
-last_web_command_time = 0.0
+last_web_command_time = -10.0
 cmd_buf = bytearray()
 buf = bytearray(1)
 last_print_time = 0.0
@@ -99,11 +99,15 @@ while True:
     while len(packet_buf) >= 25:
         if packet_buf[0] == 0x0F:
             packet = packet_buf[:25]
-            if (packet[24] & 0x0F) == 0x00 or packet[24] == 0x00:
+            if packet[23] == 0x00 and packet[24] == 0x00:
                 res = decode_sbus(packet)
                 if res:
                     latest_channels = res
                     last_valid_packet_time = now
+                    if latest_channels[4] > 1000:
+                        rc_switch_counter = min(5, rc_switch_counter + 1)
+                    else:
+                        rc_switch_counter = max(0, rc_switch_counter - 1)
                 packet_buf = packet_buf[25:]
             else:
                 packet_buf = packet_buf[1:]
@@ -142,21 +146,16 @@ while True:
                 last_web_command_time = now
                 if len(vals) > 3 and int(vals[3]) == 1:
                     light_pulse_until = now + 0.20  # 200ms pulse
-        except Exception:
-            continue
+        except Exception as e:
+            print("CMD Parse Error:", e)
                     
     web_active = (now - last_web_command_time) < 1.0
     
     # 3. Read distance sensor for TELEMETRY ONLY (never alters motor outputs)
     raw_dist = dist_sensor.value
     
-    # 4. Debounced Mode Determination
-    if sbus_active:
-        if latest_channels[4] > 1000:
-            rc_switch_counter = min(5, rc_switch_counter + 1)
-        else:
-            rc_switch_counter = max(0, rc_switch_counter - 1)
-    else:
+    # 4. Debounced Mode Determination (rc_switch_counter increments once per valid S.BUS frame)
+    if not sbus_active:
         rc_switch_counter = 0
 
     if rc_switch_counter >= 3:

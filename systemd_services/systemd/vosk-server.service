@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-User=carson
+User=user
 WorkingDirectory=/home/carson/refactored_rover
 ExecStart=/usr/bin/python3 pi4b/services/vosk_server/server.py
 Restart=always

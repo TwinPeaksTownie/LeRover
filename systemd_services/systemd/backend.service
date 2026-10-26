@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-User=carson
+User=user
 WorkingDirectory=/home/carson/refactored_rover
 ExecStart=/usr/bin/python3 -m pi4b.daemon.main
 Restart=always

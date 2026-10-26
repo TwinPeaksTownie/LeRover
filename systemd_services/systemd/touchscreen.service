@@ -4,7 +4,7 @@ After=network.target backend.service
 
 [Service]
 Type=simple
-User=carson
+User=user
 WorkingDirectory=/home/carson/refactored_rover/pi4b/touchscreen
 ExecStart=/usr/bin/python3 server.py
 Restart=always
