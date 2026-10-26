@@ -4,6 +4,7 @@ import sys
 # Add tools dir to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pi_utils.ssh import get_ssh_client
+from pi_utils.deployment_loader import load_deployment_config
 
 def run_remote(client, cmd):
     print(f"Executing: {cmd}")
@@ -20,8 +21,11 @@ def main():
     print("Connecting to Pi...")
     client = get_ssh_client()
     
+    cfg = load_deployment_config()
+    remote_base_dir = cfg["remote_base_dir"]
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     services_dir = os.path.join(repo_root, "systemd_services", "systemd")
+    kiosk_local = os.path.join(repo_root, "systemd_services", "start_kiosk.sh")
     
     print(f"Deploying systemd service files from {services_dir}...")
     sftp = client.open_sftp()
@@ -32,6 +36,15 @@ def main():
             remote_tmp = f"/tmp/{fname}"
             print(f"  Uploading {fname} -> {remote_tmp}")
             sftp.put(local_path, remote_tmp)
+
+    if os.path.isfile(kiosk_local):
+        remote_kiosk = f"{remote_base_dir}/start_kiosk.sh"
+        print(f"  Uploading start_kiosk.sh -> {remote_kiosk}")
+        with open(kiosk_local, "r", encoding="utf-8") as f:
+            kiosk_content = f.read().replace("\r\n", "\n")
+        with sftp.file(remote_kiosk, "w") as rf:
+            rf.write(kiosk_content)
+        sftp.chmod(remote_kiosk, 0o775)
             
     sftp.close()
     
