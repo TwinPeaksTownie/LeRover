@@ -48,6 +48,7 @@ class DrivetrainController:
         self.command_timeout_sec = float(self.rover_config["control"]["command_timeout_sec"])
         self.accel_time_sec = float(self.rover_config["control"]["accel_time_sec"])
         self.decel_time_sec = float(self.rover_config["control"]["decel_time_sec"])
+        self.coast_decel_time_sec = float(self.rover_config["control"]["coast_decel_time_sec"])
         self.steering_trim = float(self.rover_config["control"]["steering_trim"])
         self.speed_step_pct = int(self.rover_config["control"]["speed_step_pct"])
         self.min_speed_pct = int(self.rover_config["control"]["min_speed_pct"])
@@ -64,13 +65,15 @@ class DrivetrainController:
         # Live Drivetrain State
         self._target_x: float = 0.0
         self._target_y: float = 0.0
+        self._target_brake: bool = False
+        self._armed: bool = False
         self._last_drive_update: float = 0.0
         self._current_left_val: float = 0.0
         self._current_right_val: float = 0.0
         self.telemetry: Dict[str, Any] = {
             "mode": "DISCONNECTED",
-            "left_out": self.neutral_pulse_us,
-            "right_out": self.neutral_pulse_us,
+            "left_out": 0,
+            "right_out": 0,
         }
 
         # Isolated locks: _lock for fast in-memory state, _save_lock for SD card persistence
@@ -106,6 +109,8 @@ class DrivetrainController:
         with self._lock:
             self._target_x = 0.0
             self._target_y = 0.0
+            self._target_brake = False
+            self._armed = False
             self._last_drive_update = time.time()
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
@@ -115,11 +120,13 @@ class DrivetrainController:
         with self._lock:
             self._target_x = 0.0
             self._target_y = 0.0
+            self._target_brake = False
+            self._armed = False
             self._current_left_val = 0.0
             self._current_right_val = 0.0
-            self.telemetry["left_out"] = self.neutral_pulse_us
-            self.telemetry["right_out"] = self.neutral_pulse_us
-        logger.critical("EMERGENCY STOP on Drivetrain! Clamped to neutral.")
+            self.telemetry["left_out"] = 0
+            self.telemetry["right_out"] = 0
+        logger.critical("EMERGENCY STOP on Drivetrain! Disarmed to 0 duty cycle.")
 
     def set_max_speed_pct(self, val: float) -> int:
         with self._lock:
@@ -138,27 +145,38 @@ class DrivetrainController:
             target_pct = self.max_speed_pct + int(delta)
         return self.set_max_speed_pct(target_pct)
 
-    def set_drive(self, x: float, y: float) -> None:
+    def set_drive(self, x: float, y: float, brake: bool = False, armed: bool = True) -> None:
         x_clamped = max(-1.0, min(1.0, float(x)))
         y_clamped = max(-1.0, min(1.0, float(y)))
         with self._lock:
             self._target_x = x_clamped
             self._target_y = y_clamped
+            self._target_brake = bool(brake)
+            self._armed = bool(armed)
             self._last_drive_update = time.time()
 
-    def step_values(self, x: float, y: float) -> Tuple[int, int]:
+    def step_values(self, x: float, y: float, brake: bool = False, armed: bool = True) -> Tuple[int, int]:
         """Advances the linear drivetrain slew ramp by one control cycle while preserving mechanical steering trim."""
         with self._lock:
+            if not armed:
+                self._current_left_val = 0.0
+                self._current_right_val = 0.0
+                return 0, 0
+
             trim = self.steering_trim
             accel_time = self.accel_time_sec
-            decel_time = self.decel_time_sec
+            decel_time = self.decel_time_sec if brake else self.coast_decel_time_sec
             loop_hz = max(1.0, self.loop_rate_hz)
             active_offset = int(round((self.max_pulse_us - self.neutral_pulse_us) * (self.max_speed_pct / 100.0)))
 
-            throttle = float(y)
-            steering = float(x) + (trim * throttle)
-            target_left = max(-1.0, min(1.0, throttle + steering))
-            target_right = max(-1.0, min(1.0, throttle - steering))
+            if brake:
+                target_left = 0.0
+                target_right = 0.0
+            else:
+                throttle = float(y)
+                steering = float(x) + (trim * throttle)
+                target_left = max(-1.0, min(1.0, throttle + steering))
+                target_right = max(-1.0, min(1.0, throttle - steering))
 
             accel_step = (1.0 / (accel_time * loop_hz)) if accel_time > 0.0 else 1.0
             decel_step = (1.0 / (decel_time * loop_hz)) if decel_time > 0.0 else 1.0
@@ -254,10 +272,13 @@ class DrivetrainController:
                 if (now - self._last_drive_update) > self.command_timeout_sec:
                     self._target_x = 0.0
                     self._target_y = 0.0
+                    self._target_brake = False
                 x = self._target_x
                 y = self._target_y
+                brake = self._target_brake
+                armed = self._armed
 
-            left_pulse, right_pulse = self.step_values(x, y)
+            left_pulse, right_pulse = self.step_values(x, y, brake=brake, armed=armed)
             cmd_str = f"CMD:{left_pulse},{right_pulse},{self.neutral_pulse_us},0\n"
 
             with self._lock:
@@ -300,11 +321,11 @@ class DrivetrainController:
             time.sleep(sleep_time)
 
         if ser and ser.is_open:
-            neutral_cmd = f"CMD:{self.neutral_pulse_us},{self.neutral_pulse_us},{self.neutral_pulse_us},0\n"
+            disarm_cmd = f"CMD:0,0,{self.neutral_pulse_us},0\n"
             try:
-                ser.write(neutral_cmd.encode("utf-8"))
+                ser.write(disarm_cmd.encode("utf-8"))
                 ser.flush()
             except Exception as e_stop:
-                logger.warning("Failed to write neutral stop on Drivetrain shutdown: %s", e_stop)
+                logger.warning("Failed to write disarm stop on Drivetrain shutdown: %s", e_stop)
             finally:
                 ser.close()

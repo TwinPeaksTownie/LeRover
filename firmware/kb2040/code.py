@@ -16,11 +16,14 @@ def set_pixel(color):
     g, r, b = color[1], color[0], color[2]
     neopixel_write.neopixel_write(pixel_pin, bytearray([g, r, b]))
 
-# PWM setup at 50Hz for ESCs (D6 = Left Motor, D7 = Right Motor)
-motor1_pwm = pwmio.PWMOut(board.D6, frequency=50, duty_cycle=4915)
-motor2_pwm = pwmio.PWMOut(board.D7, frequency=50, duty_cycle=4915)
+# PWM setup at 50Hz for ESCs (D6 = Left Motor, D7 = Right Motor) — start disarmed (duty_cycle=0)
+motor1_pwm = pwmio.PWMOut(board.D6, frequency=50, duty_cycle=0)
+motor2_pwm = pwmio.PWMOut(board.D7, frequency=50, duty_cycle=0)
 
 def set_pulse_width(pwm, microseconds):
+    if microseconds <= 0:
+        pwm.duty_cycle = 0
+        return
     microseconds = max(1000, min(2000, microseconds))
     duty = int((microseconds / 20000.0) * 65535)
     pwm.duty_cycle = duty
@@ -75,8 +78,8 @@ last_valid_packet_time = -10.0
 latest_channels = [992] * 16
 sbus_active = False
 
-web_left_pulse = 1500
-web_right_pulse = 1500
+web_left_pulse = 0
+web_right_pulse = 0
 last_web_command_time = -10.0
 cmd_buf = bytearray()
 buf = bytearray(1)
@@ -160,8 +163,8 @@ while True:
         mode = "WEB"
         
     # 5. Output calculation (Left & Right Drivetrain PWM)
-    left_out = 1500
-    right_out = 1500
+    left_out = 0
+    right_out = 0
     
     if mode == "RC":
         # Remote Controller Arcade Drive (Channel 1 = Steering, Channel 2 = Throttle)
@@ -177,6 +180,9 @@ while True:
         if web_active:
             left_out = web_left_pulse
             right_out = web_right_pulse
+        else:
+            left_out = 0
+            right_out = 0
             
     # 6. Apply PWM outputs directly to Wheel Motor ESCs (D6 & D7)
     set_pulse_width(motor1_pwm, left_out)

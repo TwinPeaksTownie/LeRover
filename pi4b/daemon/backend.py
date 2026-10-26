@@ -174,11 +174,11 @@ class RobotBackend:
     def change_speed_limit(self, delta: int) -> int:
         return self.drivetrain.change_speed_limit(delta)
 
-    def set_drive(self, x: float, y: float) -> None:
-        self.drivetrain.set_drive(x, y)
+    def set_drive(self, x: float, y: float, brake: bool = False, armed: bool = True) -> None:
+        self.drivetrain.set_drive(x, y, brake=brake, armed=armed)
 
-    def _step_drivetrain_values(self, x: float, y: float) -> Tuple[int, int]:
-        return self.drivetrain.step_values(x, y)
+    def _step_drivetrain_values(self, x: float, y: float, brake: bool = False, armed: bool = True) -> Tuple[int, int]:
+        return self.drivetrain.step_values(x, y, brake=brake, armed=armed)
 
     def get_drivetrain_telemetry(self) -> dict:
         return self.drivetrain.get_telemetry()

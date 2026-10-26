@@ -157,20 +157,37 @@ def test_drivetrain_direct_drive_and_config_sync():
     backend = RobotBackend(config_dir=os.path.join(REPO_ROOT, "config"))
     orig_speed = backend.max_speed_pct
     try:
-        # 1. Verify single R click frame steps off neutral immediately and reaches full speed across the 0.25s cushion
-        left_p, right_p = backend._step_drivetrain_values(0.0, 1.0)
+        # 0. Disarmed mode outputs (0, 0) for 0 duty cycle
+        assert backend._step_drivetrain_values(0.0, 0.0, brake=False, armed=False) == (0, 0)
+
+        # 1. Verify single ZR forward frame steps off neutral immediately and reaches full speed across the 0.25s cushion
+        left_p, right_p = backend._step_drivetrain_values(0.0, 1.0, brake=False, armed=True)
         full_offset = int(round((backend.max_pulse_us - backend.neutral_pulse_us) * (backend.max_speed_pct / 100.0)))
         assert (left_p - backend.neutral_pulse_us) > 0
         assert (backend.neutral_pulse_us - right_p) > 0
 
         for _ in range(10):
-            left_p, right_p = backend._step_drivetrain_values(0.0, 1.0)
+            left_p, right_p = backend._step_drivetrain_values(0.0, 1.0, brake=False, armed=True)
         assert backend._current_left_val == min(1.0, 1.0 + backend.steering_trim)
         assert backend._current_right_val == max(-1.0, 1.0 - backend.steering_trim)
 
-        # 2. Verify releasing to 0.0 ramps smoothly back to neutral (1500 us) across the 0.25s braking cushion
+        # 2a. Verify releasing to 0.0 with brake=False glides slowly across the 1.5s coast_decel_time_sec cushion
         for _ in range(10):
-            left_dec, right_dec = backend._step_drivetrain_values(0.0, 0.0)
+            left_coast, right_coast = backend._step_drivetrain_values(0.0, 0.0, brake=False, armed=True)
+        # After 10 frames (~0.33s), coast is still well above 0.0
+        assert backend._current_left_val > 0.5
+        for _ in range(45):
+            left_coast, right_coast = backend._step_drivetrain_values(0.0, 0.0, brake=False, armed=True)
+        assert backend._current_left_val == 0.0
+        assert backend._current_right_val == 0.0
+        assert left_coast == backend.neutral_pulse_us
+        assert right_coast == backend.neutral_pulse_us
+
+        # 2b. Verify holding B (brake=True) ramps back to neutral (1500 us) across the fast 0.25s braking cushion
+        for _ in range(10):
+            backend._step_drivetrain_values(0.0, 1.0, brake=False, armed=True)
+        for _ in range(10):
+            left_dec, right_dec = backend._step_drivetrain_values(0.0, 0.0, brake=True, armed=True)
         assert backend._current_left_val == 0.0
         assert backend._current_right_val == 0.0
         assert left_dec == backend.neutral_pulse_us
@@ -178,13 +195,51 @@ def test_drivetrain_direct_drive_and_config_sync():
 
         # 3. Verify stationary turn commands full unscaled active_offset
         for _ in range(10):
-            left_t, right_t = backend._step_drivetrain_values(-1.0, 0.0)
+            left_t, right_t = backend._step_drivetrain_values(-1.0, 0.0, brake=False, armed=True)
         assert backend._current_left_val == -1.0
         assert backend._current_right_val == 1.0
         assert left_t == backend.neutral_pulse_us - full_offset
         assert right_t == backend.neutral_pulse_us - full_offset
 
-        # 4. Verify system config update persists and synchronizes through DrivetrainController
+        # 4. Verify Joy-Con ZR=forward (+1.0), R=reverse (-1.0), B=brake, and X click=mode switch
+        app = TeleopApp()
+        posted = []
+        app._post = lambda ep, data: posted.append((ep, data))
+        base_buttons = JoyConDriver.neutral_report()["buttons"]
+        try:
+            # ZR -> Forward (+1.0)
+            btn_zr = dict(base_buttons, zr=True)
+            app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": btn_zr})
+            drive_cmds = [d for ep, d in posted if ep == "/motor/drive"]
+            assert drive_cmds[-1]["y"] == 1.0
+            assert drive_cmds[-1]["brake"] is False
+            assert drive_cmds[-1]["armed"] is True
+
+            # R -> Reverse (-1.0)
+            btn_r = dict(base_buttons, r=True)
+            app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": btn_r})
+            drive_cmds = [d for ep, d in posted if ep == "/motor/drive"]
+            assert drive_cmds[-1]["y"] == -1.0
+            assert drive_cmds[-1]["brake"] is False
+
+            # B -> Brake (y=0.0, brake=True)
+            btn_b = dict(base_buttons, b=True)
+            app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": btn_b})
+            drive_cmds = [d for ep, d in posted if ep == "/motor/drive"]
+            assert drive_cmds[-1]["y"] == 0.0
+            assert drive_cmds[-1]["brake"] is True
+
+            # X click -> Switch to AUX (armed=False)
+            btn_x = dict(base_buttons, x=True)
+            app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": btn_x})
+            app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": dict(base_buttons)})
+            assert app.mode == "AUX"
+            drive_cmds = [d for ep, d in posted if ep == "/motor/drive"]
+            assert drive_cmds[-1]["armed"] is False
+        finally:
+            app.shutdown()
+
+        # 5. Verify system config update persists and synchronizes through DrivetrainController
         updated = backend.update_system_config({"rover_max_speed_pct": 30})
         assert updated["rover_max_speed_pct"] == 30
         assert backend.max_speed_pct == 30

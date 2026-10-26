@@ -9,6 +9,8 @@ class DriveCommand(BaseModel):
     app_name: str
     x: float
     y: float
+    brake: bool = False
+    armed: bool = True
 
 class ServoCommand(BaseModel):
     app_name: str
@@ -48,7 +50,7 @@ async def set_drive(cmd: DriveCommand, request: Request):
     if not app_manager.has_control(cmd.app_name):
         raise HTTPException(status_code=403, detail="App does not have control lock")
         
-    backend.set_drive(cmd.x, cmd.y)
+    backend.set_drive(cmd.x, cmd.y, brake=cmd.brake, armed=cmd.armed)
     return {"status": "ok"}
 
 @router.post("/speed")

@@ -10,6 +10,7 @@
     "command_timeout_sec": 0.3,
     "accel_time_sec": 0.25,
     "decel_time_sec": 0.25,
+    "coast_decel_time_sec": 1.5,
     "steering_trim": 0.05,
     "speed_step_pct": 5,
     "min_speed_pct": 10,

@@ -58,7 +58,7 @@
   "gestures": {
     "a_hold_sec": 2.0,
     "b_hold_sec": 2.0,
-    "b_click_max_sec": 1.0,
+    "x_click_max_sec": 1.0,
     "b_double_tap_sec": 0.40,
     "arm_drivetrain_sec": 2.0,
     "chord_abort_sec": 1.0,

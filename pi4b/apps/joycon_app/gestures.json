@@ -1,6 +1,7 @@
 {
   "gestures": {
-    "B_SINGLE_CLICK": "switch_mode_aux",
+    "X_SINGLE_CLICK": "switch_mode_aux",
+    "B_HOLD": "brake",
     "SR_CLICK": "speed_step_up",
     "SL_CLICK": "speed_step_down",
     "MINUS_CLICK": "recalibrate_stick"

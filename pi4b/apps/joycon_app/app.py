@@ -47,7 +47,7 @@ class TeleopApp:
         self.http_timeout_sec = float(control_cfg["http_timeout_sec"])
         self.idle_sleep_sec = float(control_cfg["idle_sleep_sec"])
         self.error_sleep_sec = float(control_cfg["error_sleep_sec"])
-        self.b_click_max_sec = float(gesture_cfg["b_click_max_sec"])
+        self.x_click_max_sec = float(gesture_cfg["x_click_max_sec"])
 
         backend_ep = self.net_config["endpoints"]["master_backend"]
         self.api_base = f"http://{backend_ep['host']}:{backend_ep['port']}/api"
@@ -72,12 +72,14 @@ class TeleopApp:
         self.current_y = 0.0
         self.btn_r = False
         self.btn_zr = False
+        self.btn_b = False
         self.prev_btn_r = False
         self.prev_btn_zr = False
+        self.prev_btn_b = False
         self.running = False
         self.last_drive_send = 0.0
         self.neutral_sent = False
-        self.b_press_time = 0.0
+        self.x_press_time = 0.0
 
         # Single-worker FIFO thread pool with latest-command mailbox for /motor/drive
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="joycon_post")
@@ -85,7 +87,7 @@ class TeleopApp:
         self._pending_drive_payload: Optional[dict] = None
         self._drive_flush_scheduled: bool = False
         self.prev_buttons: dict[str, bool] = {
-            "b": False,
+            "x": False,
             "sr": False,
             "sl": False,
             "recal": False,
@@ -147,14 +149,14 @@ class TeleopApp:
             self.is_armed = False
             self.neutral_sent = True
             logger.info("⚙️ [MODE SWITCH] AUX Mode (Pedestal / Gantry). Drivetrain disarmed.")
-            self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
+            self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": False})
             self.play_chime("mode_switch_aux")
         else:
             self.mode = "ROVER"
             self.is_armed = True
             self.neutral_sent = False
             logger.info("🏎️ [MODE SWITCH] ROVER Mode (Drivetrain armed).")
-            self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
+            self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": True})
             self.play_chime("mode_switch_rover")
 
     def on_speed_step(self, delta: int) -> None:
@@ -171,7 +173,7 @@ class TeleopApp:
         # reset local stick state and zero drivetrain while the driver collects new samples.
         self.current_x = 0.0
         self.current_y = 0.0
-        self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
+        self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": self.is_armed})
         logger.info("🎯 Stick recalibration requested; zeroing local state.")
 
     def process_drive_logic(self) -> None:
@@ -180,28 +182,42 @@ class TeleopApp:
 
         if self.mode == "ROVER":
             # Explicit Architecture:
-            # - R Button = Forward throttle (+1.0)
-            # - ZR Button = Reverse throttle (-1.0)
+            # - ZR Button = Forward throttle (+1.0)
+            # - R Button = Reverse throttle (-1.0)
+            # - B Button (Hold) = Active Brake (0.25s fast ramp to 1500 us)
             # - Stick X = Steering
-            if self.btn_r and not self.btn_zr:
-                throttle = 1.0
+            brake = self.btn_b
+            if brake:
+                throttle = 0.0
             elif self.btn_zr and not self.btn_r:
+                throttle = 1.0
+            elif self.btn_r and not self.btn_zr:
                 throttle = -1.0
             else:
                 throttle = 0.0
 
             steering = x_norm
-            is_active = (throttle != 0.0 or steering != 0.0)
-            throttle_changed = (self.btn_r != self.prev_btn_r) or (self.btn_zr != self.prev_btn_zr)
+            is_active = (throttle != 0.0 or steering != 0.0 or brake)
+            state_changed = (
+                (self.btn_r != self.prev_btn_r)
+                or (self.btn_zr != self.prev_btn_zr)
+                or (self.btn_b != self.prev_btn_b)
+            )
 
             if is_active:
                 self.neutral_sent = False
-                if throttle_changed or (now - self.last_drive_send) >= self.drive_send_interval_sec:
+                if state_changed or (now - self.last_drive_send) >= self.drive_send_interval_sec:
                     self.last_drive_send = now
-                    self._post("/motor/drive", {"app_name": self.app_name, "x": steering, "y": throttle})
+                    self._post(
+                        "/motor/drive",
+                        {"app_name": self.app_name, "x": steering, "y": throttle, "brake": brake, "armed": True},
+                    )
             else:
                 if not self.neutral_sent:
-                    self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
+                    self._post(
+                        "/motor/drive",
+                        {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": True},
+                    )
                     self.neutral_sent = True
                     self.last_drive_send = now
         else:
@@ -236,15 +252,16 @@ class TeleopApp:
         btn = report["buttons"]
         self.btn_r = bool(btn["r"])
         self.btn_zr = bool(btn["zr"])
+        self.btn_b = bool(btn["b"])
 
-        # Detect B release for B Click mode switch
-        b_pressed = bool(btn["b"])
-        was_b_pressed = self.prev_buttons["b"]
-        if b_pressed and not was_b_pressed:
-            self.b_press_time = now
-        elif not b_pressed and was_b_pressed:
-            press_duration = now - self.b_press_time
-            if press_duration < self.b_click_max_sec:
+        # Detect X release for X Click mode switch
+        x_pressed = bool(btn["x"])
+        was_x_pressed = self.prev_buttons["x"]
+        if x_pressed and not was_x_pressed:
+            self.x_press_time = now
+        elif not x_pressed and was_x_pressed:
+            press_duration = now - self.x_press_time
+            if press_duration < self.x_click_max_sec:
                 self.on_mode_switch()
 
         # Rising edge for canonical app buttons
@@ -259,7 +276,7 @@ class TeleopApp:
         if recal_pressed and not self.prev_buttons["recal"]:
             self.on_recalibrate()
 
-        self.prev_buttons["b"] = b_pressed
+        self.prev_buttons["x"] = x_pressed
         self.prev_buttons["sr"] = sr_pressed
         self.prev_buttons["sl"] = sl_pressed
         self.prev_buttons["recal"] = recal_pressed
@@ -267,12 +284,13 @@ class TeleopApp:
         self.process_drive_logic()
         self.prev_btn_r = self.btn_r
         self.prev_btn_zr = self.btn_zr
+        self.prev_btn_b = self.btn_b
 
     def shutdown(self) -> None:
         self.running = False
         logger.info("TeleopApp shutting down. Safe stop motors & release lock.")
         try:
-            self._post_sync("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
+            self._post_sync("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": False})
             self._post_sync("/apps/release", {"app_name": self.app_name, "priority": 0})
         except Exception as e:
             logger.debug("Shutdown safe stop error: %s", e)
@@ -287,7 +305,7 @@ class TeleopApp:
         self.running = True
         logger.info("JoyCon App started in ROVER mode, listening to ZMQ...")
         self.request_lock(time.time())
-        self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0})
+        self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": True})
         last_lock_refresh = time.time()
 
         while self.running:
@@ -301,6 +319,8 @@ class TeleopApp:
                 if msg["endpoint"] == "/joycon/state":
                     self.process_report(msg["payload"])
             except zmq.Again:
+                if self.mode == "ROVER":
+                    self.process_drive_logic()
                 time.sleep(self.idle_sleep_sec)
             except Exception as e:
                 if self.running:
