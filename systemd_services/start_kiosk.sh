@@ -2,6 +2,8 @@
 export XDG_RUNTIME_DIR=/run/user/1000
 export WAYLAND_DISPLAY=wayland-0
 export DISPLAY=:0
+export XCURSOR_THEME=PiXtrix
+export XCURSOR_SIZE=24
 
 wlr-randr --output HDMI-A-1 --transform 90 2>/dev/null || true
 

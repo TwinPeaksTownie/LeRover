@@ -902,10 +902,62 @@ function bindShellEventListeners() {
 }
 
 // ==========================================
+// On-Screen Pointer & Touch Cursor Tracker
+// ==========================================
+
+function initTouchPointerTracker() {
+    if (document.getElementById('touchPointerCursor')) {
+        return;
+    }
+    const cursorEl = document.createElement('div');
+    cursorEl.id = 'touchPointerCursor';
+    cursorEl.className = 'touch-pointer-cursor';
+    cursorEl.innerHTML = '<svg width="28" height="28" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg"><circle cx="4" cy="4" r="3.5" fill="rgba(0, 229, 255, 0.85)" stroke="#000000" stroke-width="1.2"/><path d="M4 4 L11 23 L14.8 15.8 L22 12 Z" fill="#ffffff" stroke="#000000" stroke-width="2" stroke-linejoin="round"/></svg>';
+    document.body.appendChild(cursorEl);
+
+    const moveCursor = (x, y) => {
+        cursorEl.style.transform = `translate3d(${Math.round(x - 4)}px, ${Math.round(y - 4)}px, 0)`;
+    };
+
+    moveCursor(window.innerWidth / 2, window.innerHeight / 2);
+
+    window.addEventListener('pointerdown', (e) => {
+        cursorEl.classList.add('pressing');
+        moveCursor(e.clientX, e.clientY);
+    }, { passive: true, capture: true });
+
+    window.addEventListener('pointermove', (e) => {
+        moveCursor(e.clientX, e.clientY);
+    }, { passive: true, capture: true });
+
+    window.addEventListener('pointerup', () => {
+        cursorEl.classList.remove('pressing');
+    }, { passive: true, capture: true });
+
+    window.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches.length > 0) {
+            cursorEl.classList.add('pressing');
+            moveCursor(e.touches[0].clientX, e.touches[0].clientY);
+        }
+    }, { passive: true, capture: true });
+
+    window.addEventListener('touchmove', (e) => {
+        if (e.touches && e.touches.length > 0) {
+            moveCursor(e.touches[0].clientX, e.touches[0].clientY);
+        }
+    }, { passive: true, capture: true });
+
+    window.addEventListener('touchend', () => {
+        cursorEl.classList.remove('pressing');
+    }, { passive: true, capture: true });
+}
+
+// ==========================================
 // Initialization on Load
 // ==========================================
 
 async function initApp() {
+    initTouchPointerTracker();
     await loadAppViews();
     bindShellEventListeners();
 
