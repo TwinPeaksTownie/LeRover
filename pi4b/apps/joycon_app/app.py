@@ -33,9 +33,11 @@ class TeleopApp:
             self.net_config = json.load(f)
 
         self.app_name = str(self.config["name"])
+        hw_cfg = self.config["hardware"]
         control_cfg = self.config["control"]
         gesture_cfg = self.config["gestures"]
 
+        self.packet_timeout_sec = float(hw_cfg["packet_timeout_sec"])
         self.deadzone = float(control_cfg["deadzone"])
         self.speed_step_pct = int(control_cfg["speed_step_pct"])
         self.speed_step_cooldown_sec = float(control_cfg["speed_step_cooldown_sec"])
@@ -61,6 +63,8 @@ class TeleopApp:
 
         self.mode = "ROVER"
         self.is_armed = True
+        self.joycon_connected = False
+        self.last_packet_time = 0.0
         self.was_active = False
         self.last_lock_time = 0.0
 
@@ -243,8 +247,24 @@ class TeleopApp:
                     self.last_pedestal_step_time = now
                     self._post("/pedestal_step", {"app_name": self.app_name, "direction": "left"})
 
+    def handle_disconnect(self) -> None:
+        self.joycon_connected = False
+        self.current_x = 0.0
+        self.current_y = 0.0
+        self.btn_r = False
+        self.btn_zr = False
+        self.btn_b = False
+        self.prev_btn_r = False
+        self.prev_btn_zr = False
+        self.prev_btn_b = False
+        self.neutral_sent = False
+        logger.warning("Joy-Con disconnected or timed out; disarming drivetrain to 0 duty cycle.")
+        self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": False})
+
     def process_report(self, report: dict) -> None:
         now = time.time()
+        self.last_packet_time = now
+        self.joycon_connected = True
         stick = report["stick"]
         self.current_x = float(stick["norm_x"])
         self.current_y = float(stick["norm_y"])
@@ -303,9 +323,9 @@ class TeleopApp:
 
     def run(self) -> None:
         self.running = True
-        logger.info("JoyCon App started in ROVER mode, listening to ZMQ...")
+        logger.info("JoyCon App started in ROVER mode (disarmed until Joy-Con packet arrives), listening to ZMQ...")
         self.request_lock(time.time())
-        self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": True})
+        self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": False})
         last_lock_refresh = time.time()
 
         while self.running:
@@ -316,10 +336,20 @@ class TeleopApp:
 
             try:
                 msg = self.sub_socket.recv_json(flags=zmq.NOBLOCK)
-                if msg["endpoint"] == "/joycon/state":
+                endpoint = msg["endpoint"]
+                if endpoint == "/joycon/state":
                     self.process_report(msg["payload"])
+                elif endpoint == "/joycon/heartbeat":
+                    status = msg["payload"]["status"]
+                    if status == "disconnected":
+                        self.handle_disconnect()
+                    else:
+                        self.last_packet_time = now
+                        self.joycon_connected = True
             except zmq.Again:
-                if self.mode == "ROVER":
+                if self.joycon_connected and (now - self.last_packet_time) > self.packet_timeout_sec:
+                    self.handle_disconnect()
+                elif self.joycon_connected and self.mode == "ROVER":
                     self.process_drive_logic()
                 time.sleep(self.idle_sleep_sec)
             except Exception as e:

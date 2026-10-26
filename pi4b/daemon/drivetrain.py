@@ -61,6 +61,7 @@ class DrivetrainController:
         self.serial_timeout = float(self.rover_config["hardware_interface"]["serial_timeout_sec"])
         self.write_timeout = float(self.rover_config["hardware_interface"]["write_timeout_sec"])
         self.max_consecutive_write_failures = int(self.rover_config["hardware_interface"]["max_consecutive_write_failures"])
+        self.stat_timeout_sec = float(self.rover_config["hardware_interface"]["stat_timeout_sec"])
 
         # Live Drivetrain State
         self._target_x: float = 0.0
@@ -68,6 +69,8 @@ class DrivetrainController:
         self._target_brake: bool = False
         self._armed: bool = False
         self._last_drive_update: float = 0.0
+        self._last_stat_time: float = 0.0
+        self._rx_buffer: str = ""
         self._current_left_val: float = 0.0
         self._current_right_val: float = 0.0
         self.telemetry: Dict[str, Any] = {
@@ -229,6 +232,20 @@ class DrivetrainController:
         except Exception as e_usb:
             logger.debug("USBDEVFS_RESET skipped or failed: %s", e_usb)
 
+    def _ingest_serial_chunk(self, chunk: str, now: float) -> None:
+        with self._lock:
+            self._rx_buffer += chunk
+            while "\n" in self._rx_buffer:
+                line, self._rx_buffer = self._rx_buffer.split("\n", 1)
+                if line.strip().startswith("STAT:"):
+                    self._last_stat_time = now
+            self._update_connection_mode(now)
+
+    def _update_connection_mode(self, now: float) -> None:
+        with self._lock:
+            is_alive = (self._last_stat_time > 0.0) and ((now - self._last_stat_time) <= self.stat_timeout_sec)
+            self.telemetry["mode"] = "CONNECTED" if is_alive else "DISCONNECTED"
+
     def _loop(self) -> None:
         ser = None
         consecutive_write_failures = 0
@@ -255,8 +272,9 @@ class DrivetrainController:
                         ser.reset_output_buffer()
                     consecutive_write_failures = 0
                     with self._lock:
-                        self.telemetry["mode"] = "CONNECTED"
-                    logger.info("Successfully opened Drivetrain port %s", self.serial_port)
+                        self._rx_buffer = ""
+                        self._update_connection_mode(time.time())
+                    logger.info("Successfully opened Drivetrain port %s (awaiting KB2040 STAT heartbeat)", self.serial_port)
                 except Exception as e:
                     logger.warning("Failed to open Drivetrain port %s: %s", self.serial_port, e)
                     with self._lock:
@@ -289,7 +307,10 @@ class DrivetrainController:
                 try:
                     waiting = ser.in_waiting
                     if waiting > 0:
-                        _ = ser.read(waiting)
+                        raw_in = ser.read(waiting).decode("utf-8", errors="ignore")
+                        self._ingest_serial_chunk(raw_in, now)
+                    else:
+                        self._update_connection_mode(now)
                     ser.write(cmd_str.encode("utf-8"))
                     consecutive_write_failures = 0
                 except Exception as e:

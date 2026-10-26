@@ -22,7 +22,8 @@
     "assert_rts": true,
     "serial_timeout_sec": 0.01,
     "write_timeout_sec": 0.25,
-    "max_consecutive_write_failures": 2
+    "max_consecutive_write_failures": 2,
+    "stat_timeout_sec": 1.0
   },
   "distance_sensor": {
     "model": "goBILDA_3111_0001_0001",

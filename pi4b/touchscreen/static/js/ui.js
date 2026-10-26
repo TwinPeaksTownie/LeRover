@@ -841,7 +841,7 @@ export function updateTelemetryUI(data) {
     if (pStatus) {
         let pStatusHtml = '';
         const isDaemonUp = !!data.daemon_running;
-        const isRobotUp = !!data.backend_online;
+        const isRobotUp = !!data.robot_ready;
         const daemonBadge = isDaemonUp ? '<span style="color:#00ff66;">DAEMON: ACTIVE</span>' : '<span style="color:#ff3344;">DAEMON: OFFLINE</span>';
         const robotBadge = isRobotUp ? '<span style="color:#00ff66;">ROBOT: ACTIVE</span>' : '<span style="color:#ff3344;">ROBOT: OFFLINE</span>';
         const volt = (ht.bus_voltage !== undefined) ? ht.bus_voltage.toFixed(1) + 'V' : '--V';

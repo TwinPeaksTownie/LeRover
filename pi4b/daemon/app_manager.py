@@ -40,6 +40,9 @@ class AppManager:
         self.joycon_heartbeat = 0.0
 
         self.repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        joycon_cfg_path = os.path.join(self.repo_root, "pi4b", "services", "joycon_service", "config.json")
+        with open(joycon_cfg_path, "r", encoding="utf-8") as f_jc:
+            self.joycon_timeout_sec = float(json.load(f_jc)["hardware"]["packet_timeout_sec"])
         gestures_path = os.path.join(self.repo_root, "config", "gestures_universal.json")
         try:
             with open(gestures_path, "r", encoding="utf-8") as f:
@@ -85,14 +88,22 @@ class AppManager:
                 payload = msg["payload"] if "payload" in msg else {}
 
                 if endpoint == "/joycon/heartbeat":
-                    self.joycon_heartbeat = time.time()
+                    status = payload["status"] if "status" in payload else "alive"
+                    if status == "disconnected":
+                        self.joycon_heartbeat = 0.0
+                    else:
+                        self.joycon_heartbeat = time.time()
                 
                 elif endpoint == "/joycon/state":
+                    self.joycon_heartbeat = time.time()
                     self._process_joycon_state(payload)
                     
             except Exception as e:
                 logger.error(f"ZMQ listener error: {e}")
                 time.sleep(1)
+
+    def is_joycon_connected(self) -> bool:
+        return (self.joycon_heartbeat > 0.0) and ((time.time() - self.joycon_heartbeat) <= self.joycon_timeout_sec)
 
     def _process_joycon_state(self, state: dict):
         if "buttons" not in state:

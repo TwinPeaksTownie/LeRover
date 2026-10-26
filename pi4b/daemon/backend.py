@@ -9,9 +9,11 @@ from typing import Optional, Dict, Any, Tuple
 try:
     from .drivetrain import DrivetrainController
     from .feetech import FeetechController
+    from .power_manager import BusPowerManager
 except ImportError:
     from pi4b.daemon.drivetrain import DrivetrainController
     from pi4b.daemon.feetech import FeetechController
+    from pi4b.daemon.power_manager import BusPowerManager
 
 logger = logging.getLogger("backend")
 
@@ -25,6 +27,7 @@ class RobotBackend:
         self.config_dir = config_dir
         self.drivetrain = DrivetrainController(config_dir=self.config_dir)
         self.feetech = FeetechController(config_dir=self.config_dir)
+        self.power_manager = BusPowerManager(config_dir=self.config_dir, ctrl=self.feetech)
 
         self.audio_cfg_path = os.path.join(self.config_dir, "audio_files.json")
         self.preset_cfg_path = os.path.join(

@@ -425,13 +425,18 @@ class FeetechController:
 
     def get_telemetry(self) -> dict:
         with self._lock:
-            rmin = self.follower_config["gantry_8"]["range_min"]
-            rmax = self.follower_config["gantry_8"]["range_max"]
-            cur_gantry = self._get_current_gantry_pos()
-            norm_gantry = round(max(0.0, min(100.0, (cur_gantry - rmin) / float(rmax - rmin) * 100.0)), 2)
-            self.servos[8]["raw"] = cur_gantry
-            self.servos[8]["pos"] = cur_gantry
-            self.servos[8]["normalized"] = norm_gantry
+            if self.servos[8]["connected"]:
+                rmin = self.follower_config["gantry_8"]["range_min"]
+                rmax = self.follower_config["gantry_8"]["range_max"]
+                cur_gantry = self._get_current_gantry_pos()
+                norm_gantry = round(max(0.0, min(100.0, (cur_gantry - rmin) / float(rmax - rmin) * 100.0)), 2)
+                self.servos[8]["raw"] = cur_gantry
+                self.servos[8]["pos"] = cur_gantry
+                self.servos[8]["normalized"] = norm_gantry
+            else:
+                self.servos[8]["raw"] = None
+                self.servos[8]["pos"] = None
+                self.servos[8]["normalized"] = None
             any_connected = any(s["connected"] for s in self.servos.values())
             return {
                 "active": self.servo_hardware_active and any_connected,

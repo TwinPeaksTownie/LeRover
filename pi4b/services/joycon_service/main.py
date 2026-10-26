@@ -117,6 +117,7 @@ class JoyConPoller:
                     consecutive_read_failures += 1
                     if consecutive_read_failures > self.max_read_failures:
                         logger.warning("Lost connection to Joy-Con. Publishing neutral state and reconnecting...")
+                        self.pub_socket.send_json({"endpoint": "/joycon/heartbeat", "payload": {"status": "disconnected"}})
                         self._publish_neutral_state()
                         self.driver.close()
                         self._play_chime("disconnect")
@@ -137,6 +138,7 @@ class JoyConPoller:
 
     def stop(self):
         self.running = False
+        self.pub_socket.send_json({"endpoint": "/joycon/heartbeat", "payload": {"status": "disconnected"}})
         self._publish_neutral_state()
         self.driver.close()
 

@@ -129,31 +129,29 @@ async def emergency_stop(request: Request):
 @router.get("/telemetry")
 async def get_telemetry(request: Request):
     backend = request.app.state.backend
+    app_manager = request.app.state.app_manager
     d_tel = backend.get_drivetrain_telemetry()
     s_tel = backend.get_servo_telemetry()
-    
-    bus_volt = s_tel["bus_voltage"]
+    p_eval = backend.power_manager.evaluate_servo_telemetry(s_tel)
+
+    bus_volt = p_eval["battery_volts"]
     power = {
-        "battery_volts": bus_volt if bus_volt is not None else 0.0,
-        "power_mode": "12V_ACTIVE" if (bus_volt is not None and bus_volt >= 10.5) else "NO_12V"
+        "battery_volts": bus_volt,
+        "power_mode": p_eval["power_mode"],
     }
 
-    # Strict physical readiness requirements:
-    # 1. 12V power supplied to Waveshare/servos and reported to Pi (>= 10.5V)
-    # 2. KB2040 microcontroller connected
     drivetrain_connected = bool(d_tel["connected"])
-    servos_powered = bool(s_tel["active"] and bus_volt is not None and bus_volt >= 10.5)
+    servos_powered = bool(p_eval["servos_powered"])
     robot_ready = bool(drivetrain_connected and servos_powered)
-    pogo_connected = bool(
-        servos_powered
-        and all(s_tel["servos"][sid]["connected"] for sid in range(1, 7))
-    )
+    pogo_connected = bool(p_eval["pogo_connected"])
+    joycon_connected = bool(app_manager.is_joycon_connected())
 
     hardware_telemetry = {
         "drivetrain": d_tel,
         "servos": s_tel,
-        "bus_voltage": bus_volt if bus_volt is not None else 0.0,
+        "bus_voltage": bus_volt,
         "pogo_connected": pogo_connected,
+        "joycon_connected": joycon_connected,
     }
 
     bb_status = None
@@ -163,7 +161,7 @@ async def get_telemetry(request: Request):
     sc_status = None
     if hasattr(request.app.state, "scene_client_telemetry") and request.app.state.scene_client_telemetry is not None:
         sc_status = dict(request.app.state.scene_client_telemetry)
-        is_sc_running = (request.app.state.app_manager.active_app == "scene_client_app")
+        is_sc_running = (app_manager.active_app == "scene_client_app")
         sc_status["running"] = is_sc_running
         if not is_sc_running:
             sc_status["ws_connected"] = False
@@ -173,15 +171,16 @@ async def get_telemetry(request: Request):
         "backend_online": True,
         "daemon_running": True,
         "robot_ready": robot_ready,
-        "bus_voltage": bus_volt if bus_volt is not None else 0.0,
+        "bus_voltage": bus_volt,
         "drivetrain_connected": drivetrain_connected,
         "servos_powered": servos_powered,
+        "joycon_connected": joycon_connected,
         "vosk_ready": getattr(request.app.state, "vosk_ready", False),
         "power": power,
         "hardware_telemetry": hardware_telemetry,
         "config": backend.get_system_config(),
         "config_limits": backend.get_config_limits(),
-        "active_app": request.app.state.app_manager.active_app,
+        "active_app": app_manager.active_app,
         "beat_bandit": bb_status,
         "scene_client": sc_status,
     }

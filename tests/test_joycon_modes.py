@@ -247,10 +247,55 @@ def test_drivetrain_direct_drive_and_config_sync():
         backend.update_system_config({"rover_max_speed_pct": orig_speed})
 
 
+def test_honest_connection_statuses_and_disconnect_disarm():
+    backend = RobotBackend(config_dir=os.path.join(REPO_ROOT, "config"))
+
+    # 1. Drivetrain starts DISCONNECTED and only becomes CONNECTED upon receiving a STAT: line within stat_timeout_sec
+    assert backend.get_drivetrain_telemetry()["connected"] is False
+    backend.drivetrain._ingest_serial_chunk("STAT:WEB,0,0,0,0,992,992,992,0,0\n", 100.0)
+    assert backend.get_drivetrain_telemetry()["connected"] is True
+    backend.drivetrain._update_connection_mode(100.0 + backend.drivetrain.stat_timeout_sec + 0.1)
+    assert backend.get_drivetrain_telemetry()["connected"] is False
+
+    # 2. Unplugged Gantry Servo 8 (connected=False) returns None for raw/pos/normalized
+    backend.feetech.servos[8]["connected"] = False
+    s_tel_unplugged = backend.get_servo_telemetry()
+    assert s_tel_unplugged["servos"][8]["raw"] is None
+    assert s_tel_unplugged["servos"][8]["pos"] is None
+    assert s_tel_unplugged["servos"][8]["normalized"] is None
+
+    # 3. BusPowerManager starts DISCONNECTED and uses min_bus_voltage from power_config.json
+    assert backend.power_manager.state == "DISCONNECTED"
+    assert backend.power_manager.pogo_connected is False
+    p_unplugged = backend.power_manager.evaluate_servo_telemetry(s_tel_unplugged)
+    assert p_unplugged["servos_powered"] is False
+    assert p_unplugged["power_mode"] == "NO_12V"
+
+    # 4. TeleopApp starts with joycon_connected=False and handle_disconnect() disarms drivetrain
+    app = TeleopApp()
+    posted = []
+    app._post = lambda ep, data: posted.append((ep, data))
+    base_buttons = JoyConDriver.neutral_report()["buttons"]
+    try:
+        assert app.joycon_connected is False
+        btn_zr = dict(base_buttons, zr=True)
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": btn_zr})
+        assert app.joycon_connected is True
+        app.handle_disconnect()
+        assert app.joycon_connected is False
+        assert app.btn_zr is False
+        drive_cmds = [d for ep, d in posted if ep == "/motor/drive"]
+        assert drive_cmds[-1]["armed"] is False
+        assert drive_cmds[-1]["y"] == 0.0
+    finally:
+        app.shutdown()
+
+
 if __name__ == "__main__":
     test_driver_clamps_stick_to_zero_until_calibrated()
     test_recalibration_has_no_double_offset()
     test_aux_mode_gantry_discrete_step_no_midstep_halt()
     test_backend_gantry_and_pedestal_limits()
     test_drivetrain_direct_drive_and_config_sync()
+    test_honest_connection_statuses_and_disconnect_disarm()
     print("ALL TESTS PASSED")
