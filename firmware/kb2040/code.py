@@ -6,7 +6,6 @@ import digitalio
 import neopixel_write
 import pwmio
 import busio
-import analogio
 import usb_cdc
 
 # NeoPixel setup
@@ -32,9 +31,6 @@ try:
     uart = busio.UART(board.TX, board.RX, baudrate=115200, timeout=0.001, receiver_buffer_size=256)
 except Exception:
     uart = None
-
-# Analog distance sensor on A3 (pure telemetry readout only)
-dist_sensor = analogio.AnalogIn(board.A3)
 
 # PIO program for S.BUS RX on D5
 program_data = array.array("H", [0x20A0, 0xEA27, 0x4001, 0x0642, 0x2020])
@@ -151,8 +147,8 @@ while True:
                     
     web_active = (now - last_web_command_time) < 1.0
     
-    # 3. Read distance sensor for TELEMETRY ONLY (never alters motor outputs)
-    raw_dist = dist_sensor.value
+    # 3. Distance sensor on A3 is disconnected; report 0
+    raw_dist = 0
     
     # 4. Debounced Mode Determination (rc_switch_counter increments once per valid S.BUS frame)
     if not sbus_active:
