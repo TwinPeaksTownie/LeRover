@@ -28,12 +28,11 @@ def set_pulse_width(pwm, microseconds):
     duty = int((microseconds / 20000.0) * 65535)
     pwm.duty_cycle = duty
 
-# Hardware UART Init on board.TX/RX at 115200 baud with expanded buffer
+# Hardware UART on board.TX/RX remains uninitialized (high-Z) during the 10s boot warm-up
+UART_WARMUP_SEC = 10.0
+boot_time = time.monotonic()
 uart = None
-try:
-    uart = busio.UART(board.TX, board.RX, baudrate=115200, timeout=0.001, receiver_buffer_size=256)
-except Exception:
-    uart = None
+uart_initialized = False
 
 # PIO program for S.BUS RX on D5
 program_data = array.array("H", [0x20A0, 0xEA27, 0x4001, 0x0642, 0x2020])
@@ -123,7 +122,16 @@ while True:
         if cdc_chunk:
             cmd_buf.extend(cdc_chunk)
 
-    # 2b. Hardware UART
+    # 2b. Hardware UART (initialized only after 10s boot warm-up so TX/RX stay high-Z during Pi boot)
+    in_warmup = (now - boot_time) < UART_WARMUP_SEC
+    if not in_warmup and not uart_initialized:
+        uart_initialized = True
+        try:
+            uart = busio.UART(board.TX, board.RX, baudrate=115200, timeout=0.001, receiver_buffer_size=256)
+        except Exception as e:
+            print("UART Init Error:", e)
+            uart = None
+
     if uart:
         uart_chunk = uart.read(64)
         if uart_chunk:
@@ -200,6 +208,8 @@ while True:
     # 7. NeoPixel LED Status
     if mode == "RC":
         set_pixel((0, 0, 255)) # Solid Blue = Manual Remote Control
+    elif in_warmup:
+        set_pixel((50, 35, 0)) # Amber = 10s UART Boot Warm-Up (TX/RX high-Z)
     elif mode == "WEB":
         if web_active:
             set_pixel((0, 255, 0)) # Solid Green = Active Web/Host Drive Control
@@ -208,7 +218,7 @@ while True:
     else:
         set_pixel((255, 0, 0)) # Red = Idle
         
-    # 8. Telemetry Printout (every 100ms over USB CDC and UART)
+    # 8. Telemetry Printout (every 100ms over USB CDC, and over UART after warm-up)
     if (now - last_print_time) > 0.10:
         last_print_time = now
         stat_line = f"STAT:{mode},{left_out},{right_out},{1 if sbus_active else 0},{1 if web_active else 0},{latest_channels[0]},{latest_channels[1]},{latest_channels[4]},{raw_dist},{1 if is_pulsing else 0}\n"
@@ -220,5 +230,6 @@ while True:
         if uart:
             try:
                 uart.write(stat_line.encode('utf-8'))
-            except Exception:
+            except Exception as e:
+                print("UART Write Error:", e)
                 uart = None
