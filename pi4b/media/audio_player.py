@@ -31,11 +31,28 @@ def get_audio_file(event_name: str) -> str:
         logger.error("Failed to read audio config: %s", e)
     return ""
 
+def get_configured_volume_pct() -> int:
+    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    config_path = os.path.join(base_dir, "config", "audio_files.json")
+    if not os.path.exists(config_path):
+        config_path = os.path.join(os.path.dirname(base_dir), "config", "audio_files.json")
+    with open(config_path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    return int(cfg["volume"]["volume_pct"])
+
 def play_audio(target_wav: str):
     try:
+        vol_pct = get_configured_volume_pct()
         env = dict(os.environ)
         env["XDG_RUNTIME_DIR"] = "/run/user/1000"
         env["PULSE_SERVER"] = "unix:/run/user/1000/pulse/native"
+        subprocess.run(
+            ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{vol_pct}%"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
         subprocess.Popen(["paplay", "--latency-msec=20", target_wav], env=env)
     except Exception as e:
         logger.debug("aplay/paplay failed: %s", e)

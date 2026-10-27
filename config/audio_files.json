@@ -1,6 +1,6 @@
 {
   "volume": {
-    "volume_pct": 100,
+    "volume_pct": 90,
     "min_volume_pct": 0,
     "max_volume_pct": 150
   },

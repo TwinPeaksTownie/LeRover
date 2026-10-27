@@ -91,6 +91,7 @@ class RobotBackend:
 
     def start(self) -> None:
         self._stop_event.clear()
+        self._apply_system_volume(self.volume_pct)
         self.drivetrain.start()
         self.feetech.start()
 
