@@ -7,6 +7,7 @@ export XCURSOR_SIZE=24
 
 wlr-randr --output HDMI-A-1 --transform 90 2>/dev/null || true
 
+pkill -9 -f wf-panel-pi 2>/dev/null || true
 pkill -9 -f chromium 2>/dev/null || true
 sleep 1
 
