@@ -343,9 +343,8 @@ class TeleopApp:
                     status = msg["payload"]["status"]
                     if status == "disconnected":
                         self.handle_disconnect()
-                    else:
+                    elif self.joycon_connected:
                         self.last_packet_time = now
-                        self.joycon_connected = True
             except zmq.Again:
                 if self.joycon_connected and (now - self.last_packet_time) > self.packet_timeout_sec:
                     self.handle_disconnect()

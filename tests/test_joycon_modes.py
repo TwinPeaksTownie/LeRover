@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "pi4b"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "pi4b", "services", "joycon_service"))
 
 from joycon_driver import JoyConDriver, load_driver_config
+from pair_bluez import _extract_live_discovery_mac, _is_pair_output_successful
 from pi4b.apps.joycon_app.app import TeleopApp
 from pi4b.daemon.backend import RobotBackend
 
@@ -289,6 +290,26 @@ def test_honest_connection_statuses_and_disconnect_disarm():
         assert drive_cmds[-1]["y"] == 0.0
     finally:
         app.shutdown()
+
+    # 5. BlueZ pairing checks reject [DEL] events and failed pair outputs, and handle AlreadyExists and 0x3F retry
+    assert _extract_live_discovery_mac("[DEL] Device 5C:52:1E:1C:53:82 Joy-Con (R)", "5C:52:1E:1C:53:82") is None
+    assert _extract_live_discovery_mac("[CHG] Device 5C:52:1E:1C:53:82 Connected: no", "5C:52:1E:1C:53:82") is None
+    assert _extract_live_discovery_mac("\x1b[0;92m[NEW]\x1b[0m Device 5C:52:1E:1C:53:82 Joy-Con (R)", "5C:52:1E:1C:53:82") == "5C:52:1E:1C:53:82"
+    assert _extract_live_discovery_mac("[CHG] Device 5C:52:1E:1C:53:82 RSSI: -50", "5C:52:1E:1C:53:82") == "5C:52:1E:1C:53:82"
+    assert _is_pair_output_successful("Attempting to pair\nFailed to pair: org.bluez.Error.Failed", "00:00:00:00:00:00") is False
+    assert _is_pair_output_successful("Attempting to pair\nFailed to pair: org.bluez.Error.AlreadyExists", "00:00:00:00:00:00") is True
+    assert _is_pair_output_successful("Attempting to pair\nPairing successful", "00:00:00:00:00:00") is True
+
+    # 6. JoyConDriver parse_report_3F increments counter and triggers 0x30 mode switch
+    drv = JoyConDriver()
+    mode_requests = []
+    drv._enable_sensors_and_full_reports = lambda: (mode_requests.append(1) or True)
+    raw_3f = bytes([0x3F, 0x01, 0x00, 0x08, 0x00, 0x80, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00])
+    rep_3f = drv.parse_report_3F(raw_3f)
+    assert rep_3f is not None
+    assert rep_3f["buttons"]["a"] is True
+    assert rep_3f["buttons"]["y"] is False
+    assert len(mode_requests) == 1
 
 
 if __name__ == "__main__":

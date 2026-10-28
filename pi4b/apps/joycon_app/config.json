@@ -21,14 +21,18 @@
     "reconnect_delay_sec": 1.0,
     "pairing_search_delay_sec": 3.0,
     "heartbeat_interval_sec": 1.0,
-    "init_step_delay_sec": 0.02
+    "init_step_delay_sec": 0.02,
+    "mode_retry_interval_packets": 15,
+    "init_retry_read_failures": 10
   },
   "pairing": {
     "timeout_sec": 45,
     "scan_timeout_sec": 10,
-    "auto_remove_stale": true,
+    "auto_remove_stale": false,
     "hard_reset_bluez": false,
-    "handshake_retries": 3
+    "handshake_retries": 3,
+    "hidraw_verify_timeout_sec": 5.0,
+    "hidraw_poll_interval_sec": 0.25
   },
   "control": {
     "deadzone": 0.12,

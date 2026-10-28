@@ -20,5 +20,11 @@ sudo make install
 sudo systemctl enable joycond
 sudo systemctl start joycond
 
+if [ -f /etc/bluetooth/input.conf ]; then
+    sudo sed -i '/^ClassicBondedOnly/d; /^UserspaceHID/d' /etc/bluetooth/input.conf
+    sudo sed -i '/^\[General\]/a UserspaceHID=true\nClassicBondedOnly=false' /etc/bluetooth/input.conf
+    sudo systemctl restart bluetooth
+fi
+
 echo "joycond installed and started successfully."
 echo "Press the sync button on your Joy-Cons to pair them via Bluetooth."

@@ -24,6 +24,8 @@ def load_driver_config(config_path: str = CONFIG_PATH) -> Dict[str, Any]:
     _ = cfg["hardware"]["product_ids"]["joycon_r"]
     _ = cfg["hardware"]["product_ids"]["pro_controller"]
     _ = cfg["hardware"]["init_step_delay_sec"]
+    _ = cfg["hardware"]["mode_retry_interval_packets"]
+    _ = cfg["hardware"]["init_retry_read_failures"]
     _ = cfg["control"]["deadzone"]
     _ = cfg["control"]["stick_center_default"]
     _ = cfg["control"]["stick_min_default"]
@@ -52,6 +54,7 @@ class JoyConDriver:
         self.pro_ctrl_pid: int = int(pids["pro_controller"])
         self.joycon_pids: Tuple[int, int, int] = (self.joycon_l_pid, self.joycon_r_pid, self.pro_ctrl_pid)
         self.init_step_delay_sec: float = float(hw_cfg["init_step_delay_sec"])
+        self.mode_retry_interval_packets: int = int(hw_cfg["mode_retry_interval_packets"])
 
         self.deadzone: float = float(ctrl_cfg["deadzone"])
         self.stick_center_default: int = int(ctrl_cfg["stick_center_default"])
@@ -82,6 +85,7 @@ class JoyConDriver:
 
         self.zero_calibrated: bool = False
         self._warmup_frames: int = 0
+        self._report_3f_count: int = 0
         self._calib_samples_x: List[int] = []
         self._calib_samples_y: List[int] = []
         self.center_x: int = self.stick_center_default
@@ -90,6 +94,7 @@ class JoyConDriver:
     def _reset_calibration_state(self, skip_warmup: bool = False) -> None:
         self.zero_calibrated = False
         self._warmup_frames = self.warmup_frames_target if skip_warmup else 0
+        self._report_3f_count = 0
         self._calib_samples_x = []
         self._calib_samples_y = []
         self.center_x = self.stick_center_default
@@ -159,7 +164,9 @@ class JoyConDriver:
                     )
                     logger.info("Opened Linux hidraw device: %s (%s)", dev_path, self.controller_type)
                     self._reset_calibration_state(skip_warmup=False)
-                    self._enable_sensors_and_full_reports()
+                    if not self._enable_sensors_and_full_reports():
+                        self.close()
+                        return False
                     return True
                 except OSError as e:
                     logger.error("Failed to open Linux hidraw %s: %s", dev_path, e)
@@ -193,7 +200,9 @@ class JoyConDriver:
             return False
 
         self._reset_calibration_state(skip_warmup=False)
-        self._enable_sensors_and_full_reports()
+        if not self._enable_sensors_and_full_reports():
+            self.close()
+            return False
         return True
 
     def close(self) -> None:
@@ -226,14 +235,13 @@ class JoyConDriver:
         self.packet_counter = (self.packet_counter + 1) & 0x0F
 
         if self.fd is not None:
-            try:
-                os.write(self.fd, packet)
-            except Exception as e:
-                logger.error("Failed to write to hidraw fd: %s", e)
+            os.write(self.fd, packet)
         elif self.device:
             self.device.write(packet)
+        else:
+            raise RuntimeError("Cannot write output report: Joy-Con device is not open")
 
-    def _enable_sensors_and_full_reports(self) -> None:
+    def _enable_sensors_and_full_reports(self) -> bool:
         try:
             self._write_output_report(b"\x01", b"\x40", b"\x01")
             time.sleep(self.init_step_delay_sec)
@@ -242,8 +250,10 @@ class JoyConDriver:
             self._write_output_report(b"\x01", b"\x30", b"\x01")
             time.sleep(self.init_step_delay_sec)
             logger.info("Enabled 60Hz standard 0x30 reporting mode and set Player 1 LED.")
+            return True
         except Exception as e:
             logger.error("Failed to enable 60Hz report mode: %s", e)
+            return False
 
     def read_report(self, timeout_ms: int) -> Optional[bytes]:
         if self.fd is not None:
@@ -277,17 +287,23 @@ class JoyConDriver:
         if len(raw) < 8:
             return None
 
-        if self.packet_counter % 60 == 0:
-            logger.warning("In 0x3F mode. Trying to request 0x30...")
+        self._report_3f_count += 1
+        if self._report_3f_count == 1 or (self._report_3f_count % self.mode_retry_interval_packets) == 0:
+            logger.warning("In 0x3F basic mode (packet #%d). Requesting 0x30 full 60Hz mode...", self._report_3f_count)
             self._enable_sensors_and_full_reports()
 
         b1, b2 = raw[1], raw[2]
+        btn_sl = bool(b1 & 0x10)
+        btn_sr = bool(b1 & 0x20)
         return {
             "buttons": {
-                "a": bool(b1 & 0x08), "b": bool(b1 & 0x04), "x": bool(b1 & 0x02), "y": bool(b1 & 0x01),
+                "a": bool(b1 & 0x01), "x": bool(b1 & 0x02), "b": bool(b1 & 0x04), "y": bool(b1 & 0x08),
                 "r": bool(b2 & 0x40), "zr": bool(b2 & 0x80),
                 "plus": bool(b2 & 0x02), "minus": bool(b2 & 0x01),
-                "sr": False, "sl": False
+                "up": False, "down": False, "left": False, "right": False,
+                "l": bool(b2 & 0x10), "zl": bool(b2 & 0x20),
+                "sr": btn_sr, "sl": btn_sl,
+                "r_sr": btn_sr, "r_sl": btn_sl,
             },
             "stick": {
                 "norm_x": 0.0,

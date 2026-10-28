@@ -35,6 +35,7 @@ class JoyConPoller:
         self.reconnect_delay_sec = float(hw_cfg["reconnect_delay_sec"])
         self.pairing_search_delay_sec = float(hw_cfg["pairing_search_delay_sec"])
         self.heartbeat_interval_sec = float(hw_cfg["heartbeat_interval_sec"])
+        self.init_retry_read_failures = int(hw_cfg["init_retry_read_failures"])
         self.http_timeout_sec = float(ctrl_cfg["http_timeout_sec"])
         self.chimes = self.config["chimes"]
 
@@ -68,15 +69,6 @@ class JoyConPoller:
 
         threading.Thread(target=_post, daemon=True, name=f"Chime-{mapped_event}").start()
 
-    def _publish_neutral_state(self) -> None:
-        try:
-            self.pub_socket.send_json({
-                "endpoint": "/joycon/state",
-                "payload": self.driver.neutral_report()
-            })
-        except Exception as e:
-            logger.error("Failed publishing neutral Joy-Con state: %s", e)
-
     def start_polling(self):
         self.running = True
         pairing_thread = None
@@ -100,38 +92,50 @@ class JoyConPoller:
             if not self.running:
                 return
 
-            logger.info("Connected to %s. Starting %.0fHz loop...", self.driver.controller_type, self.poll_rate_hz)
-            self._play_chime("device_connect")
+            logger.info("Opened %s hidraw handle. Waiting for verified 0x30 full HID report before announcing connection...", self.driver.controller_type)
 
             last_heartbeat = 0.0
             consecutive_read_failures = 0
+            verified_connected = False
             loop_sleep_sec = 1.0 / self.poll_rate_hz
             while self.running:
-                now = time.time()
-                if now - last_heartbeat >= self.heartbeat_interval_sec:
-                    self.pub_socket.send_json({"endpoint": "/joycon/heartbeat", "payload": {"status": "alive"}})
-                    last_heartbeat = now
-
                 raw_report = self.driver.read_report(timeout_ms=self.read_timeout_ms)
                 if not raw_report:
                     consecutive_read_failures += 1
+                    if not verified_connected and (consecutive_read_failures % self.init_retry_read_failures) == 0:
+                        logger.info("Waiting for 0x30 stream; re-sending 60Hz full report mode command...")
+                        if not self.driver._enable_sensors_and_full_reports():
+                            self.driver.close()
+                            break
                     if consecutive_read_failures > self.max_read_failures:
-                        logger.warning("Lost connection to Joy-Con. Publishing neutral state and reconnecting...")
+                        logger.warning("Lost connection to Joy-Con. Publishing disconnected heartbeat and reconnecting...")
                         self.pub_socket.send_json({"endpoint": "/joycon/heartbeat", "payload": {"status": "disconnected"}})
-                        self._publish_neutral_state()
                         self.driver.close()
-                        self._play_chime("disconnect")
+                        if verified_connected:
+                            self._play_chime("disconnect")
                         break
                     continue
 
-                consecutive_read_failures = 0
+                if raw_report[0] == 0x3F:
+                    consecutive_read_failures = 0
+                    self.driver.parse_report_3F(raw_report)
+                    time.sleep(loop_sleep_sec)
+                    continue
+
                 report = None
-                if raw_report[0] == 0x30:
+                if raw_report[0] in (0x30, 0x21) and len(raw_report) >= 49:
                     report = self.driver.parse_report_30(raw_report)
-                elif raw_report[0] == 0x3F:
-                    report = self.driver.parse_report_3F(raw_report)
 
                 if report:
+                    consecutive_read_failures = 0
+                    now = time.time()
+                    if not verified_connected:
+                        verified_connected = True
+                        logger.info("Verified active 0x30 full HID stream from %s. Starting %.0fHz loop...", self.driver.controller_type, self.poll_rate_hz)
+                        self._play_chime("device_connect")
+                    if now - last_heartbeat >= self.heartbeat_interval_sec:
+                        self.pub_socket.send_json({"endpoint": "/joycon/heartbeat", "payload": {"status": "alive"}})
+                        last_heartbeat = now
                     self.pub_socket.send_json({"endpoint": "/joycon/state", "payload": report})
 
                 time.sleep(loop_sleep_sec)
@@ -139,7 +143,6 @@ class JoyConPoller:
     def stop(self):
         self.running = False
         self.pub_socket.send_json({"endpoint": "/joycon/heartbeat", "payload": {"status": "disconnected"}})
-        self._publish_neutral_state()
         self.driver.close()
 
 

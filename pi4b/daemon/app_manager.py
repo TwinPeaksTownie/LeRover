@@ -88,10 +88,13 @@ class AppManager:
                 payload = msg["payload"] if "payload" in msg else {}
 
                 if endpoint == "/joycon/heartbeat":
-                    status = payload["status"] if "status" in payload else "alive"
+                    status = payload["status"]
                     if status == "disconnected":
                         self.joycon_heartbeat = 0.0
-                    else:
+                        self.btn_prev.clear()
+                        self.press_start.clear()
+                        self.hold_triggered.clear()
+                    elif status == "alive":
                         self.joycon_heartbeat = time.time()
                 
                 elif endpoint == "/joycon/state":
