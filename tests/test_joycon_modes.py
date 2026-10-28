@@ -291,9 +291,10 @@ def test_honest_connection_statuses_and_disconnect_disarm():
     finally:
         app.shutdown()
 
-    # 5. BlueZ pairing checks reject [DEL] events and failed pair outputs, and handle AlreadyExists and 0x3F retry
+    # 5. BlueZ pairing checks reject [DEL] events, non-target MACs, and failed pair outputs
     assert _extract_live_discovery_mac("[DEL] Device 5C:52:1E:1C:53:82 Joy-Con (R)", "5C:52:1E:1C:53:82") is None
     assert _extract_live_discovery_mac("[CHG] Device 5C:52:1E:1C:53:82 Connected: no", "5C:52:1E:1C:53:82") is None
+    assert _extract_live_discovery_mac("[NEW] Device E0:F6:B5:80:10:BD Joy-Con (R)", "5C:52:1E:1C:53:82") is None
     assert _extract_live_discovery_mac("\x1b[0;92m[NEW]\x1b[0m Device 5C:52:1E:1C:53:82 Joy-Con (R)", "5C:52:1E:1C:53:82") == "5C:52:1E:1C:53:82"
     assert _extract_live_discovery_mac("[CHG] Device 5C:52:1E:1C:53:82 RSSI: -50", "5C:52:1E:1C:53:82") == "5C:52:1E:1C:53:82"
     assert _is_pair_output_successful("Attempting to pair\nFailed to pair: org.bluez.Error.Failed", "00:00:00:00:00:00") is False

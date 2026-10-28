@@ -140,6 +140,27 @@ def cleanup_stale_devices(target_mac: Optional[str] = None) -> None:
         logger.warning("Error during stale device cleanup: %s", e)
 
 
+def purge_other_joycons(keep_mac: str) -> None:
+    """Forgets any Joy-Con MAC address in BlueZ that is not keep_mac or not currently connected."""
+    keep_upper = keep_mac.upper()
+    try:
+        res = subprocess.run(["bluetoothctl", "devices"], capture_output=True, text=True, timeout=6, check=False)
+        for raw_line in (res.stdout or "").splitlines():
+            line = _strip_ansi(raw_line)
+            line_upper = line.upper()
+            if "JOY-CON" not in line_upper:
+                continue
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] == "Device":
+                dev_mac = parts[1].upper()
+                if dev_mac != keep_upper:
+                    logger.info("Forgetting non-target Joy-Con MAC from BlueZ: %s (keeping %s)", dev_mac, keep_upper)
+                    subprocess.run(["bluetoothctl", "disconnect", dev_mac], capture_output=True, text=True, timeout=5, check=False)
+                    subprocess.run(["bluetoothctl", "remove", dev_mac], capture_output=True, text=True, timeout=5, check=False)
+    except Exception as e:
+        logger.warning("Error purging non-target Joy-Con devices: %s", e)
+
+
 def _extract_live_discovery_mac(line: str, target_mac: Optional[str]) -> Optional[str]:
     """Extracts a Joy-Con MAC only from genuine live discovery or advertisement lines."""
     clean = _strip_ansi(line).strip()
@@ -163,8 +184,8 @@ def _extract_live_discovery_mac(line: str, target_mac: Optional[str]) -> Optiona
         return None
     found_mac = match.group(1).upper()
 
-    if target_mac and found_mac == target_mac.upper():
-        return found_mac
+    if target_mac:
+        return found_mac if found_mac == target_mac.upper() else None
     if "JOY-CON" in upper:
         return found_mac
     return None
@@ -232,7 +253,8 @@ def pair_joycon(
             except Exception as cb_err:
                 logger.debug("status_cb exception: %s", cb_err)
 
-    # 1. Check current BlueZ and /dev/hidraw state without destroying valid sleeping pairings
+    # 1. Forget any non-target Joy-Con MACs and check current BlueZ / hidraw state
+    purge_other_joycons(target_mac)
     info = _get_device_info(target_mac)
     existing_hidraw = _find_joycon_hidraw(vendor_id, product_ids)
 
