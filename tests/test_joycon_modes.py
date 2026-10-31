@@ -142,7 +142,7 @@ def test_backend_gantry_and_pedestal_limits():
         backend.servos[7]["raw"] = (rmin_7 + rmax_7) // 2
         backend._pedestal_motion_start_pos = rmin_7
         backend._pedestal_motion_target_pos = rmax_7
-        backend._pedestal_motion_start_time = time.time()
+        backend._pedestal_motion_start_time = time.monotonic()
         assert backend.is_pedestal_moving() is True
         ok_p, moved_p, msg_p, target_p, at_limit_p = backend.step_pedestal_preset("right")
         assert ok_p is True

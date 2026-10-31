@@ -164,7 +164,7 @@ class TeleopApp:
             self.play_chime("mode_switch_rover")
 
     def on_speed_step(self, delta: int) -> None:
-        now = time.time()
+        now = time.monotonic()
         if (now - self.last_speed_step_time) < self.speed_step_cooldown_sec:
             return
         self.last_speed_step_time = now
@@ -181,7 +181,7 @@ class TeleopApp:
         logger.info("🎯 Stick recalibration requested; zeroing local state.")
 
     def process_drive_logic(self) -> None:
-        now = time.time()
+        now = time.monotonic()
         x_norm = self.current_x if abs(self.current_x) >= self.deadzone else 0.0
 
         if self.mode == "ROVER":
@@ -262,7 +262,7 @@ class TeleopApp:
         self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": False})
 
     def process_report(self, report: dict) -> None:
-        now = time.time()
+        now = time.monotonic()
         self.last_packet_time = now
         self.joycon_connected = True
         stick = report["stick"]
@@ -324,12 +324,12 @@ class TeleopApp:
     def run(self) -> None:
         self.running = True
         logger.info("JoyCon App started in ROVER mode (disarmed until Joy-Con packet arrives), listening to ZMQ...")
-        self.request_lock(time.time())
+        self.request_lock(time.monotonic())
         self._post("/motor/drive", {"app_name": self.app_name, "x": 0.0, "y": 0.0, "brake": False, "armed": False})
-        last_lock_refresh = time.time()
+        last_lock_refresh = time.monotonic()
 
         while self.running:
-            now = time.time()
+            now = time.monotonic()
             if now - last_lock_refresh >= self.lock_refresh_sec:
                 self.request_lock(now)
                 last_lock_refresh = now

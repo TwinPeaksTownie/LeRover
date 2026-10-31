@@ -114,7 +114,7 @@ class DrivetrainController:
             self._target_y = 0.0
             self._target_brake = False
             self._armed = False
-            self._last_drive_update = time.time()
+            self._last_drive_update = time.monotonic()
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
@@ -156,7 +156,7 @@ class DrivetrainController:
             self._target_y = y_clamped
             self._target_brake = bool(brake)
             self._armed = bool(armed)
-            self._last_drive_update = time.time()
+            self._last_drive_update = time.monotonic()
 
     def step_values(self, x: float, y: float, brake: bool = False, armed: bool = True) -> Tuple[int, int]:
         """Advances the linear drivetrain slew ramp by one control cycle while preserving mechanical steering trim."""
@@ -273,7 +273,7 @@ class DrivetrainController:
                     consecutive_write_failures = 0
                     with self._lock:
                         self._rx_buffer = ""
-                        self._update_connection_mode(time.time())
+                        self._update_connection_mode(time.monotonic())
                     logger.info("Successfully opened Drivetrain port %s (awaiting KB2040 STAT heartbeat)", self.serial_port)
                 except Exception as e:
                     logger.warning("Failed to open Drivetrain port %s: %s", self.serial_port, e)
@@ -283,7 +283,7 @@ class DrivetrainController:
                 if ser is None:
                     continue
 
-            loop_start = time.time()
+            loop_start = time.monotonic()
             now = loop_start
 
             with self._lock:
@@ -337,7 +337,7 @@ class DrivetrainController:
                             self.telemetry["mode"] = "DISCONNECTED"
                         time.sleep(1.0)
 
-            elapsed = time.time() - loop_start
+            elapsed = time.monotonic() - loop_start
             sleep_time = max(0.005, (1.0 / max(1.0, self.loop_rate_hz)) - elapsed)
             time.sleep(sleep_time)
 

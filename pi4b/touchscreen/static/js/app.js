@@ -553,7 +553,7 @@ export function fetchAndRenderAppsCatalog() {
 }
 
 export function pollTelemetry() {
-    const now = Date.now();
+    const now = performance.now();
     if (isPollingInProgress && (now - lastPollStartTime < 4000)) return;
     setIsPollingInProgress(true);
     lastPollStartTime = now;
@@ -957,6 +957,9 @@ function initTouchPointerTracker() {
 // ==========================================
 
 async function initApp() {
+    if (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost') {
+        document.documentElement.classList.add('kiosk-touchscreen');
+    }
     initTouchPointerTracker();
     await loadAppViews();
     bindShellEventListeners();

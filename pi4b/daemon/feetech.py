@@ -191,7 +191,7 @@ class FeetechController:
         if self._gantry_motion_start_time <= 0.0 or self._gantry_motion_start_pos == self._gantry_motion_target_pos:
             self._gantry_pos = max(rmin, min(rmax, self._gantry_pos))
             return self._gantry_pos
-        dt = time.time() - self._gantry_motion_start_time
+        dt = time.monotonic() - self._gantry_motion_start_time
         total_delta = self._gantry_motion_target_pos - self._gantry_motion_start_pos
         travel_dist = int(round(self._gantry_motion_speed * dt))
         duration_sec = (abs(total_delta) / float(max(1, self._gantry_motion_speed))) + self.gantry_settling_tail_sec
@@ -217,7 +217,7 @@ class FeetechController:
         with self._lock:
             if self._gantry_motion_start_time <= 0.0 or self._gantry_motion_start_pos == self._gantry_motion_target_pos:
                 return False
-            dt = time.time() - self._gantry_motion_start_time
+            dt = time.monotonic() - self._gantry_motion_start_time
             total_delta = abs(self._gantry_motion_target_pos - self._gantry_motion_start_pos)
             duration_sec = (total_delta / float(max(1, self._gantry_motion_speed))) + self.gantry_settling_tail_sec
             if dt >= duration_sec:
@@ -232,7 +232,7 @@ class FeetechController:
         with self._lock:
             if self._pedestal_motion_start_time <= 0.0 or self._pedestal_motion_start_pos == self._pedestal_motion_target_pos:
                 return False
-            dt = time.time() - self._pedestal_motion_start_time
+            dt = time.monotonic() - self._pedestal_motion_start_time
             total_delta = abs(self._pedestal_motion_target_pos - self._pedestal_motion_start_pos)
             duration_sec = (total_delta / float(max(1, self._pedestal_motion_speed))) + self.pedestal_settling_tail_sec
             if dt >= duration_sec:
@@ -325,7 +325,7 @@ class FeetechController:
                     continue
 
             try:
-                if self._choreo_active or (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving() or self.is_pedestal_moving():
+                if self._choreo_active or (time.monotonic() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving() or self.is_pedestal_moving():
                     time.sleep(0.05)
                     continue
 
@@ -333,7 +333,7 @@ class FeetechController:
                 for sid in range(1, 9):
                     if self._stop_event.is_set():
                         break
-                    if self._choreo_active or (time.time() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving() or self.is_pedestal_moving():
+                    if self._choreo_active or (time.monotonic() - self._last_servo_cmd_time) < self._motion_duration or self.is_gantry_moving() or self.is_pedestal_moving():
                         break
                     with self._lock:
                         if not self.port_handler or not self.packet_handler:
@@ -456,7 +456,7 @@ class FeetechController:
             return False
 
         with self._lock:
-            self._last_servo_cmd_time = time.time()
+            self._last_servo_cmd_time = time.monotonic()
             self._motion_duration = float(duration) if duration and duration > 0.05 else self.min_step_duration_sec
             try:
                 needs_torque = (not self._torque_asserted) or any(
@@ -557,7 +557,7 @@ class FeetechController:
         try:
             gantry_save_target = None
             with self._lock:
-                self._last_servo_cmd_time = time.time()
+                self._last_servo_cmd_time = time.monotonic()
 
                 if sid == 8:
                     if self.is_gantry_moving() and abs(raw_target - self._gantry_motion_target_pos) <= self.gantry_target_deadband_ticks:
@@ -606,7 +606,7 @@ class FeetechController:
                     self._gantry_motion_start_pos = cur_pos
                     self._gantry_motion_target_pos = cur_pos + delta
                     self._gantry_motion_speed = step_speed
-                    self._gantry_motion_start_time = time.time()
+                    self._gantry_motion_start_time = time.monotonic()
                     self._gantry_pos = cur_pos
                     self._motion_duration = max(
                         self.min_step_duration_sec,
@@ -648,7 +648,7 @@ class FeetechController:
                         self._pedestal_motion_start_pos = cur_raw_7
                         self._pedestal_motion_target_pos = raw_target
                         self._pedestal_motion_speed = target_speed
-                        self._pedestal_motion_start_time = time.time()
+                        self._pedestal_motion_start_time = time.monotonic()
                         self._motion_duration = max(
                             self.min_step_duration_sec,
                             (abs(raw_target - cur_raw_7) / float(max(1, target_speed))) + self.pedestal_settling_tail_sec,
@@ -762,7 +762,7 @@ class FeetechController:
                 self._gantry_motion_start_time = 0.0
                 gantry_save_pos = cur_pos
 
-            self._last_servo_cmd_time = time.time()
+            self._last_servo_cmd_time = time.monotonic()
             self._motion_duration = self.min_step_duration_sec
             res = self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1 if enable else 0)
             if res != 0:

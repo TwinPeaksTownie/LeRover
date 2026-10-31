@@ -95,10 +95,10 @@ class AppManager:
                         self.press_start.clear()
                         self.hold_triggered.clear()
                     elif status == "alive":
-                        self.joycon_heartbeat = time.time()
+                        self.joycon_heartbeat = time.monotonic()
                 
                 elif endpoint == "/joycon/state":
-                    self.joycon_heartbeat = time.time()
+                    self.joycon_heartbeat = time.monotonic()
                     self._process_joycon_state(payload)
                     
             except Exception as e:
@@ -106,13 +106,13 @@ class AppManager:
                 time.sleep(1)
 
     def is_joycon_connected(self) -> bool:
-        return (self.joycon_heartbeat > 0.0) and ((time.time() - self.joycon_heartbeat) <= self.joycon_timeout_sec)
+        return (self.joycon_heartbeat > 0.0) and ((time.monotonic() - self.joycon_heartbeat) <= self.joycon_timeout_sec)
 
     def _process_joycon_state(self, state: dict):
         if "buttons" not in state:
             return
             
-        now = time.time()
+        now = time.monotonic()
         btns = state["buttons"]
         
         # Check universal buttons (supporting both lower and uppercase keys)
@@ -239,7 +239,7 @@ class AppManager:
             with self._lock:
                 self.active_proc = proc
                 self.active_app = target_name
-                self.last_ping = time.time()
+                self.last_ping = time.monotonic()
 
             # Confirm process startup using the app's scoped config variable
             chime = self._get_app_start_chime(app_name)
@@ -268,7 +268,7 @@ class AppManager:
             self.launch_app(target)
 
     def request_control(self, app_name: str, priority: int = 0) -> bool:
-        now = time.time()
+        now = time.monotonic()
         with self._lock:
             if self.active_proc is not None and self.active_proc.poll() is not None:
                 logger.info(f"Active app '{self.active_app}' process terminated.")
@@ -308,7 +308,7 @@ class AppManager:
                 self.active_app = None
 
     def has_control(self, app_name: str) -> bool:
-        now = time.time()
+        now = time.monotonic()
         with self._lock:
             if self.active_proc is not None:
                 if self.active_proc.poll() is not None:

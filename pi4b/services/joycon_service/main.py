@@ -74,9 +74,9 @@ class JoyConPoller:
         pairing_thread = None
         while self.running:
             logger.info("Searching for Joy-Con...")
-            search_start = time.time()
+            search_start = time.monotonic()
             while self.running and not self.driver.open():
-                if (time.time() - search_start > self.pairing_search_delay_sec) and (
+                if (time.monotonic() - search_start > self.pairing_search_delay_sec) and (
                     pairing_thread is None or not pairing_thread.is_alive()
                 ):
                     logger.info("Joy-Con not found on /dev/hidraw. Starting BlueZ pairing agent in background...")
@@ -86,7 +86,7 @@ class JoyConPoller:
                         daemon=True
                     )
                     pairing_thread.start()
-                    search_start = time.time()
+                    search_start = time.monotonic()
                 time.sleep(self.reconnect_delay_sec)
 
             if not self.running:
@@ -128,7 +128,7 @@ class JoyConPoller:
 
                 if report:
                     consecutive_read_failures = 0
-                    now = time.time()
+                    now = time.monotonic()
                     if not verified_connected:
                         verified_connected = True
                         logger.info("Verified active 0x30 full HID stream from %s. Starting %.0fHz loop...", self.driver.controller_type, self.poll_rate_hz)
