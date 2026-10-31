@@ -22,7 +22,10 @@ logger = logging.getLogger("drivetrain")
 class DrivetrainController:
     """
     Standalone hardware controller for the Overlander-4 differential-drive wheels via Adafruit KB2040.
-    Owns wheel kinematics, linear steering trim, asymmetric slew cushioning (including smooth stopping deceleration), config persistence, and the 30 Hz serial loop.
+    Owns wheel kinematics, linear steering trim, constant-rate physical acceleration management
+    (50 us/sec across the 500 us span, taking 10s to reach 100% full speed and decoupled from the
+    max_speed_pct ceiling for both driving and stationary turning, with 1.5s coast and 0.25s brake),
+    config persistence, and the 30 Hz serial loop.
     """
 
     def __init__(self, config_dir: str = "config"):
