@@ -161,22 +161,47 @@ def test_drivetrain_direct_drive_and_config_sync():
         # 0. Disarmed mode outputs (0, 0) for 0 duty cycle
         assert backend._step_drivetrain_values(0.0, 0.0, brake=False, armed=False) == (0, 0)
 
-        # 1. Verify single ZR forward frame steps off neutral immediately and reaches full speed across the 0.25s cushion
-        left_p, right_p = backend._step_drivetrain_values(0.0, 1.0, brake=False, armed=True)
+        # 1. Verify constant 50 us/sec acceleration rate (10s to reach 100% / 500 us offset)
+        #    and verify raising max_speed_pct does NOT increase acceleration slope
+        backend.update_system_config({"rover_max_speed_pct": 35})
+        backend._current_left_val = 0.0
+        backend._current_right_val = 0.0
+        for _ in range(30):  # 1.0 second at 30 Hz -> +50 us offset (0.10 of full 500 us span)
+            left_1s_35, right_1s_35 = backend._step_drivetrain_values(0.0, 1.0, brake=False, armed=True)
+        assert abs(backend._current_left_val - 0.10) < 1e-6
+        assert left_1s_35 == backend.neutral_pulse_us + 50
+        assert right_1s_35 == backend.neutral_pulse_us - 50
+
+        backend.update_system_config({"rover_max_speed_pct": 100})
+        backend._current_left_val = 0.0
+        backend._current_right_val = 0.0
+        for _ in range(30):  # 1.0 second at 100% speed cap must produce the exact same +50 us offset
+            left_1s_100, right_1s_100 = backend._step_drivetrain_values(0.0, 1.0, brake=False, armed=True)
+        assert left_1s_100 == left_1s_35
+        assert right_1s_100 == right_1s_35
+
+        # Continue holding for remaining 9.0 seconds (270 frames) to reach full 100% speed (2000 us / 1000 us)
+        for _ in range(270):
+            left_full, right_full = backend._step_drivetrain_values(0.0, 1.0, brake=False, armed=True)
+        assert backend._current_left_val == 1.0
+        assert left_full == backend.max_pulse_us
+
+        # Restore 35% speed cap and verify ceiling clamp at 35% (175 us offset after 3.5s = 105 frames)
+        backend.update_system_config({"rover_max_speed_pct": 35})
+        backend._current_left_val = 0.0
+        backend._current_right_val = 0.0
         full_offset = int(round((backend.max_pulse_us - backend.neutral_pulse_us) * (backend.max_speed_pct / 100.0)))
-        assert (left_p - backend.neutral_pulse_us) > 0
-        assert (backend.neutral_pulse_us - right_p) > 0
-
-        for _ in range(10):
+        for _ in range(110):
             left_p, right_p = backend._step_drivetrain_values(0.0, 1.0, brake=False, armed=True)
-        assert backend._current_left_val == min(1.0, 1.0 + backend.steering_trim)
-        assert backend._current_right_val == max(-1.0, 1.0 - backend.steering_trim)
+        cap_norm = backend.max_speed_pct / 100.0
+        assert abs(backend._current_left_val - min(1.0, 1.0 + backend.steering_trim) * cap_norm) < 1e-6
+        assert abs(backend._current_right_val - max(-1.0, 1.0 - backend.steering_trim) * cap_norm) < 1e-6
+        assert left_p == backend.neutral_pulse_us + full_offset
 
-        # 2a. Verify releasing to 0.0 with brake=False glides slowly across the 1.5s coast_decel_time_sec cushion
-        for _ in range(10):
+        # 2a. Verify releasing to 0.0 with brake=False glides smoothly across the 1.5s full-scale coast_decel_time_sec cushion
+        for _ in range(5):
             left_coast, right_coast = backend._step_drivetrain_values(0.0, 0.0, brake=False, armed=True)
-        # After 10 frames (~0.33s), coast is still well above 0.0
-        assert backend._current_left_val > 0.5
+        assert backend._current_left_val > 0.2
         for _ in range(45):
             left_coast, right_coast = backend._step_drivetrain_values(0.0, 0.0, brake=False, armed=True)
         assert backend._current_left_val == 0.0
@@ -185,7 +210,7 @@ def test_drivetrain_direct_drive_and_config_sync():
         assert right_coast == backend.neutral_pulse_us
 
         # 2b. Verify holding B (brake=True) ramps back to neutral (1500 us) across the fast 0.25s braking cushion
-        for _ in range(10):
+        for _ in range(110):
             backend._step_drivetrain_values(0.0, 1.0, brake=False, armed=True)
         for _ in range(10):
             left_dec, right_dec = backend._step_drivetrain_values(0.0, 0.0, brake=True, armed=True)
@@ -194,11 +219,15 @@ def test_drivetrain_direct_drive_and_config_sync():
         assert left_dec == backend.neutral_pulse_us
         assert right_dec == backend.neutral_pulse_us
 
-        # 3. Verify stationary turn commands full unscaled active_offset
-        for _ in range(10):
+        # 3. Verify stationary turn in place uses the same 50 us/sec ramp up to active_offset
+        for _ in range(30):  # 1.0 second of turning in place -> 50 us offset on both wheels
+            left_t1, right_t1 = backend._step_drivetrain_values(-1.0, 0.0, brake=False, armed=True)
+        assert left_t1 == backend.neutral_pulse_us - 50
+        assert right_t1 == backend.neutral_pulse_us - 50
+        for _ in range(80):  # Reach full 35% cap (175 us offset) after 3.5s total
             left_t, right_t = backend._step_drivetrain_values(-1.0, 0.0, brake=False, armed=True)
-        assert backend._current_left_val == -1.0
-        assert backend._current_right_val == 1.0
+        assert abs(backend._current_left_val - (-cap_norm)) < 1e-6
+        assert abs(backend._current_right_val - cap_norm) < 1e-6
         assert left_t == backend.neutral_pulse_us - full_offset
         assert right_t == backend.neutral_pulse_us - full_offset
 

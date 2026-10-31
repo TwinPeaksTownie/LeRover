@@ -46,6 +46,7 @@ class DrivetrainController:
 
         # Control & Slew parameters
         self.command_timeout_sec = float(self.rover_config["control"]["command_timeout_sec"])
+        self.accel_rate_us_per_sec = float(self.rover_config["control"]["accel_rate_us_per_sec"])
         self.accel_time_sec = float(self.rover_config["control"]["accel_time_sec"])
         self.decel_time_sec = float(self.rover_config["control"]["decel_time_sec"])
         self.coast_decel_time_sec = float(self.rover_config["control"]["coast_decel_time_sec"])
@@ -167,10 +168,10 @@ class DrivetrainController:
                 return 0, 0
 
             trim = self.steering_trim
-            accel_time = self.accel_time_sec
             decel_time = self.decel_time_sec if brake else self.coast_decel_time_sec
             loop_hz = max(1.0, self.loop_rate_hz)
-            active_offset = int(round((self.max_pulse_us - self.neutral_pulse_us) * (self.max_speed_pct / 100.0)))
+            full_span_us = max(1, self.max_pulse_us - self.neutral_pulse_us)
+            speed_cap_norm = self.max_speed_pct / 100.0
 
             if brake:
                 target_left = 0.0
@@ -178,21 +179,32 @@ class DrivetrainController:
             else:
                 throttle = float(y)
                 steering = float(x) + (trim * throttle)
-                target_left = max(-1.0, min(1.0, throttle + steering))
-                target_right = max(-1.0, min(1.0, throttle - steering))
+                raw_left = max(-1.0, min(1.0, throttle + steering))
+                raw_right = max(-1.0, min(1.0, throttle - steering))
+                target_left = raw_left * speed_cap_norm
+                target_right = raw_right * speed_cap_norm
 
-            accel_step = (1.0 / (accel_time * loop_hz)) if accel_time > 0.0 else 1.0
+            accel_step = (
+                self.accel_rate_us_per_sec / (full_span_us * loop_hz)
+                if self.accel_rate_us_per_sec > 0.0
+                else 1.0
+            )
             decel_step = (1.0 / (decel_time * loop_hz)) if decel_time > 0.0 else 1.0
 
             self._current_left_val = apply_asymmetric_slew(
                 self._current_left_val, target_left, accel_step, decel_step
             )
+            if abs(self._current_left_val - target_left) < 1e-9:
+                self._current_left_val = target_left
+
             self._current_right_val = apply_asymmetric_slew(
                 self._current_right_val, target_right, accel_step, decel_step
             )
+            if abs(self._current_right_val - target_right) < 1e-9:
+                self._current_right_val = target_right
 
-            left_pulse = self.neutral_pulse_us + int(round(self._current_left_val * active_offset))
-            right_pulse = self.neutral_pulse_us - int(round(self._current_right_val * active_offset))
+            left_pulse = self.neutral_pulse_us + int(round(self._current_left_val * full_span_us))
+            right_pulse = self.neutral_pulse_us - int(round(self._current_right_val * full_span_us))
 
             left_pulse = max(self.min_pulse_us, min(self.max_pulse_us, left_pulse))
             right_pulse = max(self.min_pulse_us, min(self.max_pulse_us, right_pulse))

@@ -8,7 +8,8 @@
   },
   "control": {
     "command_timeout_sec": 0.3,
-    "accel_time_sec": 0.25,
+    "accel_rate_us_per_sec": 50.0,
+    "accel_time_sec": 10.0,
     "decel_time_sec": 0.25,
     "coast_decel_time_sec": 1.5,
     "steering_trim": 0.05,
@@ -32,5 +33,13 @@
     "max_volts": 3.3,
     "max_distance_mm": 1000.0,
     "update_rate_hz": 10
+  },
+  "touchscreen": {
+    "device_name": "ADS7846 Touchscreen",
+    "output_name": "HDMI-A-1",
+    "mouse_emulation": "yes",
+    "udev_rule_path": "/etc/udev/rules.d/99-ads7846-touch.rules",
+    "labwc_rc_path": "/home/user/.config/labwc/rc.xml",
+    "libinput_calibration_matrix": "0 1 0 1 0 0"
   }
 }
