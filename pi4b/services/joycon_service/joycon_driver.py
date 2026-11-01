@@ -367,7 +367,11 @@ class JoyConDriver:
                 self._calib_samples_y.append(raw_stick_y)
                 if len(self._calib_samples_x) >= self.auto_zero_samples:
                     self.center_x = int(sum(self._calib_samples_x) / len(self._calib_samples_x))
-                    self.center_y = int(sum(self._calib_samples_y) / len(self._calib_samples_y))
+                    avg_y = int(sum(self._calib_samples_y) / len(self._calib_samples_y))
+                    if abs(avg_y - self.stick_center_default) <= (self.stick_span * 0.5):
+                        self.center_y = avg_y
+                    else:
+                        self.center_y = self.stick_center_default
                     self.zero_calibrated = True
                     logger.info("🎯 Stick auto-zero calibrated: center_x=%d, center_y=%d", self.center_x, self.center_y)
 

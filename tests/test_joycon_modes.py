@@ -344,9 +344,18 @@ def test_honest_connection_statuses_and_disconnect_disarm():
 
 def test_rover_mode_posture_stepping():
     driver = JoyConDriver()
-    rep_click = driver.parse_report_30(_make_report_30(b4=0x04))
+    total_cal_frames = driver.warmup_frames_target + driver.auto_zero_samples
+    # Simulate a Joy-Con whose resting Y axis is drifted near the bottom rail (e.g. 460)
+    for _ in range(total_cal_frames):
+        driver.parse_report_30(_make_report_30(stick_x=2193, stick_y=460, b4=0x00))
+    assert driver.zero_calibrated is True
+    assert driver.center_x == 2193
+    assert driver.center_y == driver.stick_center_default
+
+    rep_click = driver.parse_report_30(_make_report_30(stick_x=2193, stick_y=700, b4=0x04))
     assert rep_click["buttons"]["stick_click"] is True
-    rep_no_click = driver.parse_report_30(_make_report_30(b4=0x00))
+    assert rep_click["stick"]["norm_y"] < 0.0
+    rep_no_click = driver.parse_report_30(_make_report_30(stick_x=2193, stick_y=_DEFAULT_STICK_CENTER, b4=0x00))
     assert rep_no_click["buttons"]["stick_click"] is False
 
     app = TeleopApp()
