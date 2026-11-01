@@ -342,6 +342,79 @@ def test_honest_connection_statuses_and_disconnect_disarm():
     assert len(mode_requests) == 1
 
 
+def test_rover_mode_posture_stepping():
+    driver = JoyConDriver()
+    rep_click = driver.parse_report_30(_make_report_30(b4=0x04))
+    assert rep_click["buttons"]["stick_click"] is True
+    rep_no_click = driver.parse_report_30(_make_report_30(b4=0x00))
+    assert rep_no_click["buttons"]["stick_click"] is False
+
+    app = TeleopApp()
+    posted = []
+    app._post = lambda ep, data: posted.append((ep, data))
+    base_buttons = JoyConDriver.neutral_report()["buttons"]
+
+    try:
+        assert app.mode == "ROVER"
+        assert app.posture_order[app.posture_index] == "tuck"
+
+        # 1. Vertical deflection WITHOUT stick_click must NOT trigger posture step
+        app.last_posture_step_time = 0.0
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.8}, "buttons": dict(base_buttons)})
+        assert len([d for ep, d in posted if ep == "/motor/multi_servo"]) == 0
+
+        # 2. Stick click + vertical deflection WHILE turning (norm_x outside deadzone) must NOT trigger posture step
+        btn_click = dict(base_buttons, stick_click=True)
+        app.process_report({"stick": {"norm_x": 0.5, "norm_y": 0.8}, "buttons": btn_click})
+        assert len([d for ep, d in posted if ep == "/motor/multi_servo"]) == 0
+
+        # 3. Stick click + UP with centered steering steps tuck -> sit (arm servos 1-6 only)
+        app.last_posture_step_time = 0.0
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.8}, "buttons": btn_click})
+        multi_cmds = [d for ep, d in posted if ep == "/motor/multi_servo"]
+        assert len(multi_cmds) == 1
+        assert app.posture_order[app.posture_index] == "sit"
+        assert set(multi_cmds[-1]["targets"].keys()) == {"1", "2", "3", "4", "5", "6"}
+        assert multi_cmds[-1]["targets"]["2"] == float(app.poses["sit"]["2"])
+
+        # Holding stick_click + UP remains latched and does not double-step to stand
+        app.last_posture_step_time = 0.0
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.8}, "buttons": btn_click})
+        assert len([d for ep, d in posted if ep == "/motor/multi_servo"]) == 1
+        assert app.posture_order[app.posture_index] == "sit"
+
+        # Release click -> unlatches; next click + UP steps sit -> stand
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.8}, "buttons": dict(base_buttons)})
+        app.last_posture_step_time = 0.0
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.8}, "buttons": btn_click})
+        multi_cmds = [d for ep, d in posted if ep == "/motor/multi_servo"]
+        assert len(multi_cmds) == 2
+        assert app.posture_order[app.posture_index] == "stand"
+        assert multi_cmds[-1]["targets"]["2"] == float(app.poses["stand"]["2"])
+
+        # Release and click + UP again at stand clamps at stand and plays limit chime
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": dict(base_buttons)})
+        app.last_posture_step_time = 0.0
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.8}, "buttons": btn_click})
+        assert len([d for ep, d in posted if ep == "/motor/multi_servo"]) == 2
+        assert app.posture_order[app.posture_index] == "stand"
+        sound_cmds = [d for ep, d in posted if ep == "/play_sound"]
+        assert sound_cmds[-1]["event"] == app.config["chimes"]["posture_limit"]
+
+        # Return to center, then click + DOWN steps stand -> sit -> tuck
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": dict(base_buttons)})
+        app.last_posture_step_time = 0.0
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": -0.8}, "buttons": btn_click})
+        assert app.posture_order[app.posture_index] == "sit"
+
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": 0.0}, "buttons": dict(base_buttons)})
+        app.last_posture_step_time = 0.0
+        app.process_report({"stick": {"norm_x": 0.0, "norm_y": -0.8}, "buttons": btn_click})
+        assert app.posture_order[app.posture_index] == "tuck"
+    finally:
+        app.shutdown()
+
+
 if __name__ == "__main__":
     test_driver_clamps_stick_to_zero_until_calibrated()
     test_recalibration_has_no_double_offset()
@@ -349,4 +422,5 @@ if __name__ == "__main__":
     test_backend_gantry_and_pedestal_limits()
     test_drivetrain_direct_drive_and_config_sync()
     test_honest_connection_statuses_and_disconnect_disarm()
+    test_rover_mode_posture_stepping()
     print("ALL TESTS PASSED")

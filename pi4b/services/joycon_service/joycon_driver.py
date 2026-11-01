@@ -104,7 +104,7 @@ class JoyConDriver:
     def neutral_report() -> Dict[str, Any]:
         btn_names = (
             "a", "b", "x", "y", "r", "zr", "plus", "minus",
-            "up", "down", "left", "right", "l", "zl", "sr", "sl", "r_sr", "r_sl"
+            "up", "down", "left", "right", "l", "zl", "sr", "sl", "r_sr", "r_sl", "stick_click"
         )
         return {
             "buttons": {k: False for k in btn_names},
@@ -304,6 +304,7 @@ class JoyConDriver:
                 "l": bool(b2 & 0x10), "zl": bool(b2 & 0x20),
                 "sr": btn_sr, "sl": btn_sl,
                 "r_sr": btn_sr, "r_sl": btn_sl,
+                "stick_click": bool(b2 & (0x04 if self.is_left else 0x08)),
             },
             "stick": {
                 "norm_x": 0.0,
@@ -330,6 +331,8 @@ class JoyConDriver:
         b4 = raw[4]
         btn_minus = bool(b4 & 0x01)
         btn_plus = bool(b4 & 0x02)
+        btn_r_stick = bool(b4 & 0x04)
+        btn_l_stick = bool(b4 & 0x08)
 
         # Byte 5: Left buttons
         b5 = raw[5]
@@ -390,6 +393,7 @@ class JoyConDriver:
                 "sr": btn_l_sr if self.is_left else btn_r_sr,
                 "sl": btn_l_sl if self.is_left else btn_r_sl,
                 "r_sr": btn_r_sr, "r_sl": btn_r_sl,
+                "stick_click": btn_l_stick if self.is_left else btn_r_stick,
             },
             "stick": {
                 "norm_x": round(norm_x, 3),

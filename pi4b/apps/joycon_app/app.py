@@ -18,24 +18,36 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(APP_DIR)))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 NETWORK_CONFIG_PATH = os.path.join(REPO_ROOT, "config", "network_config.json")
+FOLLOWER_CONFIG_PATH = os.path.join(REPO_ROOT, "config", "follower.json")
 
 
 class TeleopApp:
-    def __init__(self, config_path: str = CONFIG_PATH, net_config_path: str = NETWORK_CONFIG_PATH):
+    def __init__(
+        self,
+        config_path: str = CONFIG_PATH,
+        net_config_path: str = NETWORK_CONFIG_PATH,
+        follower_config_path: str = FOLLOWER_CONFIG_PATH,
+    ):
         if not os.path.exists(config_path):
             raise FileNotFoundError(f"Missing required Joy-Con app config: {config_path}")
         if not os.path.exists(net_config_path):
             raise FileNotFoundError(f"Missing required network config: {net_config_path}")
+        if not os.path.exists(follower_config_path):
+            raise FileNotFoundError(f"Missing required follower config: {follower_config_path}")
 
         with open(config_path, "r", encoding="utf-8") as f:
             self.config = json.load(f)
         with open(net_config_path, "r", encoding="utf-8") as f:
             self.net_config = json.load(f)
+        with open(follower_config_path, "r", encoding="utf-8") as f:
+            self.follower_config = json.load(f)
 
         self.app_name = str(self.config["name"])
+        self.startup_pose = str(self.config["startup_pose"])
         hw_cfg = self.config["hardware"]
         control_cfg = self.config["control"]
         gesture_cfg = self.config["gestures"]
+        motion_defs = self.follower_config["motion_defaults"]
 
         self.packet_timeout_sec = float(hw_cfg["packet_timeout_sec"])
         self.deadzone = float(control_cfg["deadzone"])
@@ -44,6 +56,13 @@ class TeleopApp:
         self.drive_send_interval_sec = float(control_cfg["drive_send_interval_sec"])
         self.aux_lock_duration_sec = float(control_cfg["aux_lock_duration_sec"])
         self.pedestal_cooldown_sec = float(control_cfg["pedestal_cooldown_sec"])
+        self.posture_order = [str(p) for p in control_cfg["posture_order"]]
+        self.posture_cooldown_sec = float(control_cfg["posture_cooldown_sec"])
+        self.transition_duration_sec = float(motion_defs["transition_duration_sec"])
+        self.poses = self.follower_config["poses"]
+        for pose_name in self.posture_order:
+            _ = self.poses[pose_name]
+        self.posture_index = self.posture_order.index(self.startup_pose)
         self.lock_refresh_sec = float(control_cfg["lock_refresh_sec"])
         self.lock_priority = int(control_cfg["lock_priority"])
         self.http_timeout_sec = float(control_cfg["http_timeout_sec"])
@@ -71,12 +90,15 @@ class TeleopApp:
         self.last_aux_action_time = 0.0
         self.last_pedestal_step_time = 0.0
         self.last_speed_step_time = 0.0
+        self.last_posture_step_time = 0.0
 
         self.current_x = 0.0
         self.current_y = 0.0
         self.btn_r = False
         self.btn_zr = False
         self.btn_b = False
+        self.btn_stick_click = False
+        self.posture_latched = False
         self.prev_btn_r = False
         self.prev_btn_zr = False
         self.prev_btn_b = False
@@ -183,6 +205,7 @@ class TeleopApp:
     def process_drive_logic(self) -> None:
         now = time.monotonic()
         x_norm = self.current_x if abs(self.current_x) >= self.deadzone else 0.0
+        y_norm = self.current_y if abs(self.current_y) >= self.deadzone else 0.0
 
         if self.mode == "ROVER":
             # Explicit Architecture:
@@ -190,6 +213,34 @@ class TeleopApp:
             # - R Button = Reverse throttle (-1.0)
             # - B Button (Hold) = Active Brake (0.25s fast ramp to 1500 us)
             # - Stick X = Steering
+            # - Stick Click + Stick Y (while Stick X is neutral) = Step Arm Posture (tuck <-> sit <-> stand)
+            if not self.btn_stick_click or y_norm == 0.0:
+                self.posture_latched = False
+            elif x_norm == 0.0 and not self.posture_latched:
+                self.posture_latched = True
+                if (now - self.last_posture_step_time) >= self.posture_cooldown_sec:
+                    delta = 1 if y_norm > 0.0 else -1
+                    next_idx = self.posture_index + delta
+                    if 0 <= next_idx < len(self.posture_order):
+                        self.posture_index = next_idx
+                        self.last_posture_step_time = now
+                        pose_name = self.posture_order[self.posture_index]
+                        pose = self.poses[pose_name]
+                        arm_targets = {str(sid): float(pose[str(sid)]) for sid in range(1, 7)}
+                        logger.info("🦾 [POSTURE STEP] %s", pose_name)
+                        self._post(
+                            "/motor/multi_servo",
+                            {
+                                "app_name": self.app_name,
+                                "targets": arm_targets,
+                                "duration": self.transition_duration_sec,
+                            },
+                        )
+                        self.play_chime("posture_step")
+                    else:
+                        self.last_posture_step_time = now
+                        self.play_chime("posture_limit")
+
             brake = self.btn_b
             if brake:
                 throttle = 0.0
@@ -254,6 +305,8 @@ class TeleopApp:
         self.btn_r = False
         self.btn_zr = False
         self.btn_b = False
+        self.btn_stick_click = False
+        self.posture_latched = False
         self.prev_btn_r = False
         self.prev_btn_zr = False
         self.prev_btn_b = False
@@ -273,6 +326,7 @@ class TeleopApp:
         self.btn_r = bool(btn["r"])
         self.btn_zr = bool(btn["zr"])
         self.btn_b = bool(btn["b"])
+        self.btn_stick_click = bool(btn["stick_click"])
 
         # Detect X release for X Click mode switch
         x_pressed = bool(btn["x"])
