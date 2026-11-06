@@ -32,21 +32,58 @@ logger = logging.getLogger("so101.lyrics_service")
 DEFAULT_CACHE_DIR = Path("/Users/twinpeakstownie/reachy_mini/audio_cache")
 
 
+_SCAT_PATTERNS = re.compile(
+    r"\b(?:pa[\s\-]*pa[\s\-]*ra|pa[\s\-]*ra[\s\-]*ra|parara)\b",
+    re.IGNORECASE,
+)
+
+
+def is_scat_lyric(text: str) -> bool:
+    """Detects repetitive non-lexical scat/horn vocalizations (e.g. 'Pa-pa-ra-pa-ra') that should not trigger jaw singing."""
+    s = str(text or "").strip()
+    if not s:
+        return False
+    return bool(_SCAT_PATTERNS.search(s))
+
+
 def clean_title_and_artist(raw_title: str, raw_artist: str = "") -> Tuple[str, str]:
-    """Cleans YouTube noise (Official Video, HD, feat., etc.) into canonical (title, artist)."""
+    """Cleans YouTube noise (Official Video, HD, Lyrics, | Movie/Artists, feat., etc.) into canonical (title, artist)."""
     t = str(raw_title or "").strip()
     a = str(raw_artist or "").strip()
     t = re.sub(r"\[[^\]]*\]", "", t)
     t = re.sub(
-        r"\((?:official|music|lyric|audio|video|hd|hq|4k|remaster|live|visualizer)[^)]*\)",
+        r"\((?:official|music|lyric|audio|video|hd|hq|4k|remaster|live|visualizer|full\s+song|full\s+video)[^)]*\)",
         "",
         t,
         flags=re.IGNORECASE,
     )
-    if " - " in t and (not a or a.lower() in ["unknown", "youtube", ""]):
-        parts = t.split(" - ", 1)
-        a = parts[0].strip()
-        t = parts[1].strip()
+    # Handle pipe-delimited YouTube titles (e.g., "Badtameez Dil Lyrics - Yeh Jawaani Hai Deewani | Pritam, Benny Dayal")
+    pipe_artist = ""
+    if "|" in t:
+        pipe_parts = [p.strip() for p in t.split("|") if p.strip()]
+        if pipe_parts:
+            left_has_lyrics_tag = bool(re.search(r"\blyrics?\b", pipe_parts[0], re.IGNORECASE))
+            t = pipe_parts[0]
+            if len(pipe_parts) >= 2 and (
+                left_has_lyrics_tag or not a or a.lower() in ("unknown", "youtube", "")
+            ):
+                pipe_artist = pipe_parts[1]
+                a = pipe_artist
+
+    # Strip trailing/inline "Lyrics" or "Lyric Video" tokens from title
+    t = re.sub(r"\b(?:full\s+)?lyrics?(?:\s+video)?\b", "", t, flags=re.IGNORECASE).strip()
+    t = re.sub(r"\s{2,}", " ", t).strip()
+
+    if " - " in t:
+        parts = [p.strip() for p in t.split(" - ", 1)]
+        if not a or a.lower() in ["unknown", "youtube", ""]:
+            a = parts[0]
+            t = parts[1]
+        elif pipe_artist:
+            # When artist was extracted after "|", "Song - Movie/Album" has the song title first
+            t = parts[0]
+
+    t = t.strip(" -|:")
     a = re.sub(r"\s+(?:-\s*topic|vevo|official)$", "", a, flags=re.IGNORECASE).strip()
     return t.strip(), a.strip()
 
@@ -153,8 +190,20 @@ def _strip_feat(text: str) -> str:
     return s.strip()
 
 
+def _latin_script_ratio(lines: List[str]) -> float:
+    """Returns the fraction of alphabetic characters in lines that are ASCII Latin (a-zA-Z)."""
+    text = " ".join(lines)
+    alpha_chars = [ch for ch in text if ch.isalpha()]
+    if not alpha_chars:
+        return 0.0
+    ascii_alpha = sum(1 for ch in alpha_chars if "a" <= ch.lower() <= "z")
+    return ascii_alpha / float(len(alpha_chars))
+
+
 def fetch_lrclib_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
-    """Queries LRCLIB for time-synced LRC lines and plain lyrics."""
+    """Queries LRCLIB for time-synced LRC lines and plain lyrics, preferring Romanized Latin script
+    capable of MMS_FA CTC alignment and merging synced scat/intro ad-lib lines across candidates.
+    """
     clean_t = _strip_feat(title)
     clean_a = _strip_feat(artist)
     if not clean_t or clean_t == "custom_track":
@@ -163,10 +212,17 @@ def fetch_lrclib_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
     t_norm = re.sub(r"[^a-z0-9]+", "", (base_clean_t or clean_t).lower())
     a_tokens = set(re.findall(r"[a-z0-9]+", clean_a.lower())) - {"the", "and", "feat", "ft"}
     headers = {"User-Agent": "SO101-BeatBandit/2.0 (https://github.com/carson/refactored_rover)"}
-    for endpoint, params in [
+
+    candidates: List[Dict[str, Any]] = []
+    search_plans = [
         ("get", {"track_name": clean_t, "artist_name": clean_a}),
         ("search", {"q": f"{clean_a} {clean_t}".strip()}),
-    ]:
+    ]
+    if clean_a:
+        search_plans.append(("search", {"q": clean_t}))
+
+    seen_ids = set()
+    for endpoint, params in search_plans:
         try:
             q = urllib.parse.urlencode({k: v for k, v in params.items() if v})
             url = f"https://lrclib.net/api/{endpoint}?{q}"
@@ -177,11 +233,14 @@ def fetch_lrclib_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
             for item in items:
                 if not isinstance(item, dict):
                     continue
+                item_id = item.get("id")
+                if item_id is not None and item_id in seen_ids:
+                    continue
                 cand_t = str(item.get("trackName") or "")
                 cand_a = str(item.get("artistName") or "")
                 low_t = cand_t.lower()
-                if any(bad in low_t for bad in ("parody", "translation", "romanized", "instrumental")):
-                    if not any(bad in clean_t.lower() for bad in ("parody", "translation", "romanized", "instrumental")):
+                if any(bad in low_t for bad in ("parody", "translation", "instrumental")):
+                    if not any(bad in clean_t.lower() for bad in ("parody", "translation", "instrumental")):
                         continue
                 cand_base_t = re.sub(r"[\(\[].*?[\)\]]", "", cand_t).strip()
                 cand_t_norm = re.sub(r"[^a-z0-9]+", "", (cand_base_t or cand_t).lower())
@@ -193,25 +252,72 @@ def fetch_lrclib_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
                         continue
                 synced_raw = item.get("syncedLyrics") or ""
                 plain_raw = item.get("plainLyrics") or ""
-                if synced_raw or plain_raw:
-                    synced_lines = []
-                    for line in synced_raw.splitlines():
-                        m = re.match(r"^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$", line.strip())
-                        if m:
-                            sec = int(m.group(1)) * 60.0 + float(m.group(2))
-                            txt = m.group(3).strip()
-                            if txt:
-                                synced_lines.append({"start_sec": round(sec, 2), "text": txt})
-                    return {
-                        "source": "lrclib",
-                        "track_name": cand_t or clean_t,
-                        "artist_name": cand_a or clean_a,
-                        "synced_lines": synced_lines,
-                        "plain_lines": [l.strip() for l in plain_raw.splitlines() if l.strip()],
-                    }
+                if not (synced_raw or plain_raw):
+                    continue
+                if item_id is not None:
+                    seen_ids.add(item_id)
+                synced_lines = []
+                for line in synced_raw.splitlines():
+                    m = re.match(r"^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$", line.strip())
+                    if m:
+                        sec = int(m.group(1)) * 60.0 + float(m.group(2))
+                        txt = m.group(3).strip()
+                        if txt:
+                            synced_lines.append({"start_sec": round(sec, 2), "text": txt})
+                plain_lines = [l.strip() for l in plain_raw.splitlines() if l.strip()]
+                sample_texts = [x["text"] for x in synced_lines] or plain_lines
+                latin_ratio = _latin_script_ratio(sample_texts)
+                candidates.append({
+                    "source": "lrclib",
+                    "track_name": cand_t or clean_t,
+                    "artist_name": cand_a or clean_a,
+                    "synced_lines": synced_lines,
+                    "plain_lines": plain_lines,
+                    "latin_ratio": latin_ratio,
+                })
         except Exception as e:
             logger.debug(f"LRCLIB /{endpoint} lookup skipped ({e})")
-    return None
+
+    if not candidates:
+        return None
+
+    # Score candidates: strongly prefer synced entries with Romanized/Latin script (>= 0.75)
+    def _cand_score(c: Dict[str, Any]) -> Tuple[int, int, float, int]:
+        has_synced = 1 if len(c["synced_lines"]) >= 5 else 0
+        is_latin = 1 if c["latin_ratio"] >= 0.75 else 0
+        return (is_latin, has_synced, round(c["latin_ratio"], 3), len(c["synced_lines"]))
+
+    candidates.sort(key=_cand_score, reverse=True)
+    best = dict(candidates[0])
+
+    # Merge synced Latin ad-lib/intro/scat lines from companion synced candidates where the primary has a timestamp gap
+    if best["synced_lines"] and len(candidates) > 1:
+        merged = list(best["synced_lines"])
+        for other in candidates[1:]:
+            if not other["synced_lines"]:
+                continue
+            for o_line in other["synced_lines"]:
+                o_txt = o_line["text"]
+                if _latin_script_ratio([o_txt]) < 0.8:
+                    continue
+                o_sec = float(o_line["start_sec"])
+                first_sec = float(merged[0]["start_sec"]) if merged else 999.0
+                is_intro_line = o_sec < (first_sec - 2.0)
+                is_paren_or_scat = (o_txt.startswith("(") and o_txt.endswith(")")) or is_scat_lyric(o_txt)
+                if not (is_intro_line or is_paren_or_scat):
+                    continue
+                # Check if o_sec falls cleanly into an unannotated gap between consecutive merged lines
+                prev_secs = [float(m["start_sec"]) for m in merged if float(m["start_sec"]) <= o_sec]
+                next_secs = [float(m["start_sec"]) for m in merged if float(m["start_sec"]) > o_sec]
+                prev_s = max(prev_secs) if prev_secs else -999.0
+                next_s = min(next_secs) if next_secs else 9999.0
+                if (o_sec - prev_s) >= 1.5 and (next_s - o_sec) >= 1.2:
+                    merged.append(dict(o_line))
+        merged.sort(key=lambda x: float(x["start_sec"]))
+        best["synced_lines"] = merged
+
+    best.pop("latin_ratio", None)
+    return best
 
 
 _HOMOGLYPH_MAP = str.maketrans({
@@ -389,6 +495,64 @@ def fetch_genius_lyrics(title: str, artist: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _infer_lrc_sections(synced_lines: List[Dict[str, Any]], title: str = "") -> List[Dict[str, Any]]:
+    """Infers structural section types (intro, verse, chorus, bridge) from time-synced LRC lines
+    when Genius [Section] headers are unavailable.
+    """
+    if not synced_lines:
+        return []
+    title_norm = re.sub(r"[^a-z0-9]+", " ", str(title or "").lower()).strip()
+    line_norms = [re.sub(r"[^a-z0-9]+", " ", str(x.get("text") or "").lower()).strip() for x in synced_lines]
+    # Count repeated non-scat stems to identify chorus/refrain lines
+    stem_counts: Dict[str, int] = {}
+    for ln, raw in zip(line_norms, synced_lines):
+        if not ln or is_scat_lyric(raw.get("text", "")):
+            continue
+        key = " ".join(ln.split()[:4])
+        if len(key) >= 6:
+            stem_counts[key] = stem_counts.get(key, 0) + 1
+
+    first_main_sec = float(synced_lines[0].get("start_sec", 0.0))
+    for raw in synced_lines:
+        txt = str(raw.get("text") or "").strip()
+        if not (txt.startswith("(") and txt.endswith(")")) and not is_scat_lyric(txt):
+            if float(raw.get("start_sec", 0.0)) >= 30.0:
+                first_main_sec = float(raw.get("start_sec", 0.0))
+                break
+
+    out: List[Dict[str, Any]] = []
+    in_chorus_run = 0
+    for idx, raw in enumerate(synced_lines):
+        txt = str(raw.get("text") or "").strip()
+        sec_t = float(raw.get("start_sec", 0.0))
+        ln = line_norms[idx]
+        stem = " ".join(ln.split()[:4])
+        is_title_hook = bool(title_norm and len(title_norm) >= 4 and title_norm in ln)
+        is_repeated = stem_counts.get(stem, 0) >= 2
+
+        if sec_t < first_main_sec and first_main_sec >= 30.0:
+            sec_type, hdr = "intro", "Intro"
+            in_chorus_run = 0
+        elif is_title_hook or (is_repeated and in_chorus_run > 0):
+            sec_type, hdr = "chorus", "Chorus"
+            in_chorus_run = 4
+        elif in_chorus_run > 0 and not is_scat_lyric(txt):
+            sec_type, hdr = "chorus", "Chorus"
+            in_chorus_run -= 1
+        else:
+            sec_type, hdr = "verse", "Verse"
+            in_chorus_run = 0
+
+        out.append({
+            "text": txt,
+            "section_type": sec_type,
+            "header": hdr,
+            "lrc_start_sec": round(sec_t, 2),
+            "is_scat": is_scat_lyric(txt),
+        })
+    return out
+
+
 def fetch_hybrid_lyrics(
     track_id: str,
     title: str,
@@ -417,8 +581,14 @@ def fetch_hybrid_lyrics(
     if genius_data and genius_data.get("structured_lines"):
         structured_lines = genius_data["structured_lines"]
     elif lrc_data:
-        src_lines = [x["text"] for x in lrc_data.get("synced_lines", [])] or lrc_data.get("plain_lines", [])
-        structured_lines = [{"text": l, "section_type": "verse", "header": "Verse"} for l in src_lines if l]
+        if lrc_data.get("synced_lines"):
+            structured_lines = _infer_lrc_sections(lrc_data["synced_lines"], title=title)
+        else:
+            src_lines = lrc_data.get("plain_lines", [])
+            structured_lines = [
+                {"text": l, "section_type": "verse", "header": "Verse", "is_scat": is_scat_lyric(l)}
+                for l in src_lines if l
+            ]
 
     result = {
         "track_id": track_id,
@@ -616,6 +786,7 @@ def align_ground_truth_lyrics(
             item.get("vocalist") or (hdr.split(":", 1)[1].strip() if ":" in hdr else "")
         )
 
+        lrc_st_val = item.get("lrc_start_sec")
         parts = [p.strip() for p in re.split(r"(\([^)]+\))", txt) if p.strip()]
         if len(parts) > 1:
             for p in parts:
@@ -626,7 +797,9 @@ def align_ground_truth_lyrics(
                     "header": hdr,
                     "vocalist": voc,
                     "is_adlib": is_adlib,
+                    "is_scat": is_scat_lyric(p),
                     "in_dialogue_line": True,
+                    "lrc_start_sec": lrc_st_val,
                 })
         elif len(txt.split()) > 16 and "," in txt:
             clauses = [c.strip() for c in txt.split(",") if c.strip()]
@@ -637,7 +810,9 @@ def align_ground_truth_lyrics(
                     "header": hdr,
                     "vocalist": voc,
                     "is_adlib": False,
+                    "is_scat": is_scat_lyric(c),
                     "in_dialogue_line": False,
+                    "lrc_start_sec": lrc_st_val,
                 })
         else:
             item_copy = dict(item)
@@ -645,8 +820,10 @@ def align_ground_truth_lyrics(
             item_copy["section_type"] = sec
             item_copy["header"] = hdr
             item_copy["vocalist"] = voc
-            item_copy["is_adlib"] = False
+            item_copy["is_adlib"] = (txt.startswith("(") and txt.endswith(")"))
+            item_copy["is_scat"] = is_scat_lyric(txt)
             item_copy["in_dialogue_line"] = False
+            item_copy["lrc_start_sec"] = lrc_st_val
             expanded_lines.append(item_copy)
 
     # Bound CTC emission window to active vocal range so trailing tokens don't drift into instrumental fadeout
@@ -740,12 +917,45 @@ def align_ground_truth_lyrics(
 
         st = float(wlist[0]["start"])
         en = float(wlist[-1]["end"])
+
+        # If LRCLIB human-synced timestamps are present on the line, anchor drifted CTC spans to the LRC window
+        lrc_st = item.get("lrc_start_sec")
+        if lrc_st is not None:
+            lrc_st_f = float(lrc_st)
+            next_lrc_f = min(total_dur, lrc_st_f + 4.5)
+            for j in range(i + 1, len(expanded_lines)):
+                nxt_v = expanded_lines[j].get("lrc_start_sec")
+                if nxt_v is not None and float(nxt_v) > lrc_st_f + 0.25:
+                    next_lrc_f = min(float(nxt_v), lrc_st_f + 8.0)
+                    break
+            if st < (lrc_st_f - 1.0) or st > (next_lrc_f - 0.1) or en > (next_lrc_f + 0.8) or (en - st) > (next_lrc_f - lrc_st_f + 1.0):
+                win_st_idx = max(0, int(round((lrc_st_f - 0.25) * fps)))
+                win_en_idx = min(len(mouth_envelope), int(round((next_lrc_f - 0.08) * fps)))
+                active_in_win = [idx for idx in range(win_st_idx, win_en_idx) if mouth_envelope[idx] >= 4.5]
+                if active_in_win:
+                    st = max(lrc_st_f - 0.2, active_in_win[0] / float(fps))
+                    en = min(next_lrc_f - 0.08, (active_in_win[-1] + 2) / float(fps))
+                else:
+                    st = lrc_st_f
+                    en = max(lrc_st_f + 0.6, next_lrc_f - 0.15)
+                if en <= st + 0.2:
+                    en = min(total_dur, st + max(0.8, min(2.5, next_lrc_f - lrc_st_f - 0.1)))
+                # Linearly redistribute word timestamps across anchored [st, en]
+                n_w = len(wlist)
+                span_w = max(0.1, en - st)
+                for w_i, w_obj in enumerate(wlist):
+                    w_s = st + (w_i / float(n_w)) * span_w
+                    w_e = st + ((w_i + 1) / float(n_w)) * span_w - 0.02
+                    w_obj["start"] = round(w_s, 2)
+                    w_obj["end"] = round(max(w_s + 0.04, w_e), 2)
+
         aligned_lines.append({
             "text": item["text"],
             "section_type": item.get("section_type", "verse"),
             "header": item.get("header", "Verse"),
             "vocalist": item.get("vocalist", ""),
             "is_adlib": bool(item.get("is_adlib", False)),
+            "is_scat": bool(item.get("is_scat", False)) or is_scat_lyric(item["text"]),
             "in_dialogue_line": bool(item.get("in_dialogue_line", False)),
             "start_sec": round(st, 2),
             "end_sec": round(en, 2),
@@ -756,7 +966,7 @@ def align_ground_truth_lyrics(
     # Run acoustic voiceprint diarization to assign ad-lib vocalists and tag call_response exchanges
     aligned_lines = diarize_aligned_blocks(aligned_lines, y_16k)
 
-    # Coalesce short consecutive non-dialogue half-bar lines (< 2.3s) in the same section & vocalist when gap < 0.85s and merged dur <= 5.5s
+    # Coalesce consecutive scat sub-lines or short non-dialogue half-bar lines (< 2.3s) in the same section & vocalist
     coalesced: List[Dict[str, Any]] = []
     for line in aligned_lines:
         if not coalesced:
@@ -765,9 +975,15 @@ def align_ground_truth_lyrics(
         prev = coalesced[-1]
         gap = line["start_sec"] - prev["end_sec"]
         combined_dur = line["end_sec"] - prev["start_sec"]
-        if (
+        if prev.get("is_scat") and line.get("is_scat") and gap < 1.5 and combined_dur <= 12.0:
+            prev["end_sec"] = line["end_sec"]
+            prev["duration"] = round(prev["end_sec"] - prev["start_sec"], 2)
+            prev["words"] = prev["words"] + line["words"]
+        elif (
             not prev.get("is_adlib")
             and not line.get("is_adlib")
+            and not prev.get("is_scat")
+            and not line.get("is_scat")
             and not prev.get("in_dialogue_line")
             and not line.get("in_dialogue_line")
             and prev.get("interaction") == "lead"
@@ -786,14 +1002,42 @@ def align_ground_truth_lyrics(
         else:
             coalesced.append(dict(line))
 
+    # If the song already contains scat hooks (e.g. "(Pa-pa-ra-pa-ra)") and active vocal scatting continues
+    # into the unannotated outro (> 3.0s after the final lyric block), add an explicit outro scat block.
+    has_scat_in_song = any(b.get("is_scat") for b in coalesced)
+    if has_scat_in_song and coalesced:
+        last_en = float(coalesced[-1]["end_sec"])
+        outro_st_idx = int(round((last_en + 0.6) * fps))
+        outro_active = [idx for idx in range(outro_st_idx, len(mouth_envelope)) if mouth_envelope[idx] >= 10.0]
+        if len(outro_active) >= int(1.5 * fps):
+            o_st = round(outro_active[0] / float(fps), 2)
+            o_en = round(min(total_dur, (outro_active[-1] + 5) / float(fps)), 2)
+            if (o_en - o_st) >= 2.0:
+                sample_scat_txt = next((b["text"] for b in coalesced if b.get("is_scat")), "(Pa-pa-ra-pa-ra)")
+                coalesced.append({
+                    "text": sample_scat_txt,
+                    "section_type": "outro",
+                    "header": "Outro",
+                    "vocalist": coalesced[-1].get("vocalist", ""),
+                    "is_adlib": True,
+                    "is_scat": True,
+                    "interaction": "self_echo",
+                    "start_sec": o_st,
+                    "end_sec": o_en,
+                    "duration": round(o_en - o_st, 2),
+                    "words": [{"word": sample_scat_txt, "start": o_st, "end": o_en}],
+                })
+
     blocks = []
     for idx, b in enumerate(coalesced, start=1):
+        is_scat_blk = bool(b.get("is_scat", False)) or is_scat_lyric(b["text"])
         blocks.append({
             "id": f"ly_{idx:03d}",
             "name": f"Line {idx}",
             "text": b["text"],
             "original_asr_text": b["text"],
-            "type": "lyric",
+            "type": "scat" if is_scat_blk else "lyric",
+            "is_scat": is_scat_blk,
             "section_type": b["section_type"],
             "section_header": b["header"],
             "vocalist": b.get("vocalist", ""),

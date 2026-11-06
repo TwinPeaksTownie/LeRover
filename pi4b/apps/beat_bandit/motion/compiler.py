@@ -12,10 +12,22 @@ import logging
 import math
 import os
 import random
+import re
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Tuple
 
 logger = logging.getLogger("so101.choreography_compiler")
+
+_SCAT_RE = re.compile(
+    r"\b(?:pa[\s\-]*pa[\s\-]*ra|pa[\s\-]*ra[\s\-]*ra|parara)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_scat_text(text: str) -> bool:
+    """Returns True if lyric text is a repetitive scat/horn vocalization (e.g. 'Pa-pa-ra-pa-ra')."""
+    s = str(text or "").strip()
+    return bool(s and _SCAT_RE.search(s))
 
 # -----------------------------------------------------------------------------
 # 0-100% ROM Standard Pose Definitions (Spine & Pitch)
@@ -320,8 +332,16 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
             seg_type = "lyric"
             if "type" in seg:
                 seg_type = str(seg["type"])
-            if seg_type == "breath":
-                continue
+
+            is_scat_seg = (
+                seg_type == "scat"
+                or ("is_scat" in seg and bool(seg["is_scat"]))
+                or _is_scat_text(seg_text)
+            )
+            if is_scat_seg and seg_type == "lyric":
+                seg_type = "scat"
+
+            is_vocal_seg = (seg_type == "lyric") and not is_scat_seg
 
             is_edited = False
             if "is_user_edited" in seg:
@@ -341,6 +361,7 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
                 "text": seg_text,
                 "original_asr_text": orig_asr,
                 "type": seg_type,
+                "is_scat": is_scat_seg,
                 "section_type": sec_type_val,
                 "section_header": sec_header,
                 "vocalist": vocalist_val,
@@ -354,7 +375,7 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
                 "end_beat": e_beat,
                 "duration_beats": e_beat - s_beat,
                 "measure": s_beat // 4,
-                "is_vocal": True,
+                "is_vocal": is_vocal_seg,
             })
     sorted_lyrics.sort(key=lambda x: x["start_sec"])
 
@@ -362,12 +383,15 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
     amp_env = analysis["amplitude_envelope_50hz"] if ("amplitude_envelope_50hz" in analysis and isinstance(analysis["amplitude_envelope_50hz"], list)) else []
     raw_drops = analysis["drops"] if ("drops" in analysis and isinstance(analysis["drops"], list)) else []
     drop_secs = [float(d["drop_sec"]) for d in raw_drops if isinstance(d, dict) and "drop_sec" in d]
+    has_ground_truth_lyrics = bool(
+        sorted_lyrics and "lyrics_source" in analysis and analysis["lyrics_source"] == "genius_lrclib"
+    )
 
     def _make_gap_chunk(c_st: float, c_et: float, label: str) -> Dict[str, Any]:
         s_beat = sec_to_beat_index(c_st, beat_times)
         e_beat = max(s_beat + 1, sec_to_beat_index(c_et, beat_times))
         has_vocal_energy = False
-        if mouth_env:
+        if mouth_env and not has_ground_truth_lyrics:
             s_idx = max(0, int(c_st * 50))
             e_idx = min(len(mouth_env), int(c_et * 50))
             sub_env = [float(v) for v in mouth_env[s_idx:e_idx]]
@@ -1388,7 +1412,10 @@ def compile_choreography_tracks(
         "amplitude_envelope_50hz": amp_env,
         "mouth_envelope_50hz": mouth_env,
         "tracks": {
-            "lyrics": [b for b in timeline_blocks if "is_vocal" in b and b["is_vocal"]],
+            "lyrics": [
+                b for b in timeline_blocks
+                if ("is_vocal" in b and b["is_vocal"]) or ("type" in b and b["type"] in ("scat", "breath"))
+            ],
             "spine_gaze": spine_moves,
             "s8_gantry": s8_moves,
             "s7_pedestal": s7_moves,

@@ -1177,11 +1177,40 @@ export function bindBeatBanditEvents() {
                 renderTimeline();
             } else if (id === 'inspLyricType') {
                 selectedMoveBlock.type = val;
+                selectedMoveBlock.is_scat = (val === 'scat');
+                selectedMoveBlock.is_vocal = (val === 'lyric');
                 selectedMoveBlock.is_user_edited = true;
                 if (val === 'breath') {
                     selectedMoveBlock.text = '[breath]';
                     selectedMoveBlock.name = 'Breath Inhale';
                 }
+                if (activeChoreoData) {
+                    const blkId = selectedMoveBlock.id;
+                    if (Array.isArray(activeChoreoData.blocks)) {
+                        const mBlk = activeChoreoData.blocks.find(b => b.id === blkId);
+                        if (mBlk) {
+                            mBlk.type = val;
+                            mBlk.is_scat = (val === 'scat');
+                            mBlk.is_vocal = (val === 'lyric');
+                            mBlk.is_user_edited = true;
+                        }
+                    }
+                    if (activeChoreoData.tracks && Array.isArray(activeChoreoData.tracks.s6_jaw)) {
+                        const jBlk = activeChoreoData.tracks.s6_jaw.find(j => j.block_id === blkId || j.id === `jw_${blkId}`);
+                        if (jBlk) {
+                            jBlk.jaw_mode = (val === 'lyric') ? 'singing' : 'closed';
+                            jBlk.is_user_edited = true;
+                            jBlk.user_override = true;
+                        }
+                    }
+                }
+                renderTimeline();
+            } else if (id === 'inspJawMode') {
+                selectedMoveBlock.jaw_mode = val;
+                selectedMoveBlock.is_user_edited = true;
+                selectedMoveBlock.user_override = true;
+                const chkOverride = document.getElementById('inspUserOverride');
+                if (chkOverride) chkOverride.checked = true;
                 renderTimeline();
             }
         });
@@ -1192,11 +1221,40 @@ export function bindBeatBanditEvents() {
             const val = e.target.value;
             if (id === 'inspLyricType') {
                 selectedMoveBlock.type = val;
+                selectedMoveBlock.is_scat = (val === 'scat');
+                selectedMoveBlock.is_vocal = (val === 'lyric');
                 selectedMoveBlock.is_user_edited = true;
                 if (val === 'breath') {
                     selectedMoveBlock.text = '[breath]';
                     selectedMoveBlock.name = 'Breath Inhale';
                 }
+                if (activeChoreoData) {
+                    const blkId = selectedMoveBlock.id;
+                    if (Array.isArray(activeChoreoData.blocks)) {
+                        const mBlk = activeChoreoData.blocks.find(b => b.id === blkId);
+                        if (mBlk) {
+                            mBlk.type = val;
+                            mBlk.is_scat = (val === 'scat');
+                            mBlk.is_vocal = (val === 'lyric');
+                            mBlk.is_user_edited = true;
+                        }
+                    }
+                    if (activeChoreoData.tracks && Array.isArray(activeChoreoData.tracks.s6_jaw)) {
+                        const jBlk = activeChoreoData.tracks.s6_jaw.find(j => j.block_id === blkId || j.id === `jw_${blkId}`);
+                        if (jBlk) {
+                            jBlk.jaw_mode = (val === 'lyric') ? 'singing' : 'closed';
+                            jBlk.is_user_edited = true;
+                            jBlk.user_override = true;
+                        }
+                    }
+                }
+                renderTimeline();
+            } else if (id === 'inspJawMode') {
+                selectedMoveBlock.jaw_mode = val;
+                selectedMoveBlock.is_user_edited = true;
+                selectedMoveBlock.user_override = true;
+                const chkOverride = document.getElementById('inspUserOverride');
+                if (chkOverride) chkOverride.checked = true;
                 renderTimeline();
             } else if (id === 'inspUserOverride') {
                 selectedMoveBlock.user_override = e.target.checked;

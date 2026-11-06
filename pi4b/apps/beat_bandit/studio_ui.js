@@ -145,6 +145,9 @@ export function renderTimeline() {
                 if (blk.type === 'breath') return '[breath]';
                 const voc = extractBlockVocalist(blk);
                 const txt = blk.text || blk.name || '';
+                if (blk.type === 'scat' || blk.is_scat) {
+                    return voc ? `[Scat · ${voc}] ${txt}` : `[Scat] ${txt}`;
+                }
                 return voc ? `[${voc}] ${txt}` : txt;
             }
 
@@ -231,7 +234,9 @@ export function renderTimeline() {
             }
 
             if (channelKey === 's6_jaw' || channelKey === 'head_jaw') {
-                const isSinging = (blk.jaw_mode === 'singing' || blk.is_vocal === true || blk.type === 'lyric');
+                if (blk.jaw_mode === 'nod') return 'Beat Nod';
+                if (blk.jaw_mode === 'closed') return 'Closed';
+                const isSinging = (blk.jaw_mode === 'singing' || (blk.jaw_mode === undefined && (blk.is_vocal === true || blk.type === 'lyric')));
                 return isSinging ? 'Singing' : 'Closed';
             }
 
@@ -251,9 +256,9 @@ export function renderTimeline() {
             let effectiveClass = blockClass;
 
             if (channelKey === 'lyrics' || channelKey === 'lyrics_phrasing') {
-                const isBreath = (blk.type === 'breath');
+                const isMutedLyric = (blk.type === 'breath' || blk.type === 'scat' || blk.is_scat);
                 const voc = extractBlockVocalist(blk);
-                if (isBreath) {
+                if (isMutedLyric) {
                     effectiveClass = 'block-lyric-breath';
                 } else if (voc && singerColorMap.has(voc)) {
                     effectiveClass = `block-singer-${singerColorMap.get(voc)}`;
@@ -321,7 +326,7 @@ export function renderTimeline() {
                     effectiveClass = 'block-s5-level';
                 }
             } else if (channelKey === 's6_jaw' || channelKey === 'head_jaw') {
-                const isSinging = (blk.jaw_mode === 'singing' || blk.is_vocal === true || blk.type === 'lyric');
+                const isSinging = (blk.jaw_mode === 'singing' || (blk.jaw_mode === undefined && (blk.is_vocal === true || blk.type === 'lyric')));
                 effectiveClass = isSinging ? 'block-jaw-singing' : 'block-jaw-closed';
             }
             const isUserEdited = !!blk.is_user_edited;
@@ -729,15 +734,23 @@ export function openMoveInspector(channel, block) {
             </div>
         `;
     } else if (channel === 's6_jaw' || channel === 'head_jaw') {
+        const jawMode = block.jaw_mode || ((block.is_vocal || block.type === 'lyric') ? 'singing' : 'closed');
         controlsHtml += `
             <div style="display: flex; align-items: center; gap: 12px; flex: 1;">
-                <span style="font-size: 11px; color: #f472b6; font-weight: 700;">50 Hz MMDenseLSTM Neural Lip-Sync Active</span>
-                <span style="font-size: 10px; color: #aaa;">(Automatically opens jaw 0-45% matching vocal power)</span>
+                <div style="display: flex; flex-direction: column; gap: 2px;">
+                    <span style="font-size: 9px; color: #aaa; font-weight: 700;">JAW MODE:</span>
+                    <select id="inspJawMode" style="background: #1a1a26; border: 1px solid #f472b6; color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px;">
+                        <option value="singing" ${jawMode === 'singing' ? 'selected' : ''}>🎤 Singing (50Hz Lip-Sync)</option>
+                        <option value="closed" ${jawMode === 'closed' ? 'selected' : ''}>🤐 Closed (Muted)</option>
+                        <option value="nod" ${jawMode === 'nod' ? 'selected' : ''}>🎵 Beat Nod</option>
+                    </select>
+                </div>
+                <span style="font-size: 10px; color: #aaa;">(Set to "Closed (Muted)" to keep jaw shut during scatting or hooks)</span>
             </div>
         `;
     } else if (channel === 'lyrics' || channel === 'lyrics_phrasing') {
         const lyricText = block.text || '';
-        const isBreath = (block.type === 'breath');
+        const curLyricType = (block.type === 'breath') ? 'breath' : ((block.type === 'scat' || block.is_scat) ? 'scat' : 'lyric');
         const origText = block.original_asr_text || lyricText;
         const vocName = (block.vocalist && String(block.vocalist).trim())
             ? String(block.vocalist).trim()
@@ -750,8 +763,9 @@ export function openMoveInspector(channel, block) {
                 <div style="display: flex; flex-direction: column; gap: 2px;">
                     <span style="font-size: 9px; color: #aaa; font-weight: 700;">TYPE:</span>
                     <select id="inspLyricType" style="background: #1a1a26; border: 1px solid #ec4899; color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px;">
-                        <option value="lyric" ${!isBreath ? 'selected' : ''}>🎤 Lyric</option>
-                        <option value="breath" ${isBreath ? 'selected' : ''}>💨 Breath (Grey)</option>
+                        <option value="lyric" ${curLyricType === 'lyric' ? 'selected' : ''}>🎤 Lyric (Singing)</option>
+                        <option value="scat" ${curLyricType === 'scat' ? 'selected' : ''}>🎶 Scat / Hook (No Sing)</option>
+                        <option value="breath" ${curLyricType === 'breath' ? 'selected' : ''}>💨 Breath (Grey)</option>
                     </select>
                 </div>
                 <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
