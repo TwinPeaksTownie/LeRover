@@ -292,11 +292,26 @@ def validate_audio_analysis(analysis: Dict[str, Any]) -> None:
 
 def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) -> List[Dict[str, Any]]:
     """Partitions the song into continuous discrete blocks spanning vocal segments
-    and instrumental gaps (subdividing long instrumental gaps into musical chunks of >= 8 beats / 2 bars).
+    and instrumental gaps (subdividing long instrumental gaps into musical chunks of 4-8 beats).
     All blocks track both physical timestamps and discrete musical beats/measures.
     """
     validate_audio_analysis(analysis)
     beat_times = [float(b) for b in analysis["beat_times"]]
+    if len(beat_times) >= 2 and beat_times[0] > 1.5:
+        diffs = [beat_times[i + 1] - beat_times[i] for i in range(min(16, len(beat_times) - 1))]
+        diffs.sort()
+        beat_step = diffs[len(diffs) // 2] if diffs else (60.0 / float(analysis["bpm"]) if "bpm" in analysis else 0.55)
+        beat_step = max(0.25, min(1.2, beat_step))
+        pre_beats: List[float] = []
+        cur_b = beat_times[0] - beat_step
+        while cur_b >= 0.35:
+            pre_beats.append(round(cur_b, 3))
+            cur_b -= beat_step
+        pre_beats.reverse()
+        beat_times = pre_beats + beat_times
+        analysis["beat_times"] = beat_times
+        analysis["downbeats"] = beat_times[::4]
+
     raw_lyrics = []
     if "lyrics" in analysis and isinstance(analysis["lyrics"], list):
         raw_lyrics = analysis["lyrics"]
@@ -377,7 +392,67 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
                 "measure": s_beat // 4,
                 "is_vocal": is_vocal_seg,
             })
-    sorted_lyrics.sort(key=lambda x: x["start_sec"])
+    sorted_lyrics.sort(key=lambda x: (float(x["start_sec"]), float(x["end_sec"])))
+
+    # Resolve any overlapping lyric timestamps so consecutive blocks never collide in the 50 Hz player
+    for idx in range(len(sorted_lyrics) - 1):
+        cur_b = sorted_lyrics[idx]
+        nxt_b = sorted_lyrics[idx + 1]
+        if float(cur_b["end_sec"]) > float(nxt_b["start_sec"]):
+            if float(nxt_b["start_sec"]) <= float(cur_b["start_sec"]) + 0.35:
+                mid_t = round(0.5 * (float(cur_b["start_sec"]) + max(float(cur_b["end_sec"]), float(nxt_b["end_sec"]))), 2)
+                cur_b["end_sec"] = max(round(float(cur_b["start_sec"]) + 0.5, 2), mid_t)
+                nxt_b["start_sec"] = cur_b["end_sec"]
+                if float(nxt_b["end_sec"]) <= float(nxt_b["start_sec"]) + 0.3:
+                    nxt_b["end_sec"] = round(min(duration, float(nxt_b["start_sec"]) + 1.2), 2)
+            else:
+                cur_b["end_sec"] = round(float(nxt_b["start_sec"]), 2)
+            for b_upd in (cur_b, nxt_b):
+                b_upd["duration"] = round(float(b_upd["end_sec"]) - float(b_upd["start_sec"]), 2)
+                b_upd["start_beat"] = sec_to_beat_index(float(b_upd["start_sec"]), beat_times)
+                b_upd["end_beat"] = max(int(b_upd["start_beat"]) + 1, sec_to_beat_index(float(b_upd["end_sec"]), beat_times))
+                b_upd["duration_beats"] = int(b_upd["end_beat"]) - int(b_upd["start_beat"])
+                b_upd["measure"] = int(b_upd["start_beat"]) // 4
+
+    # Subdivide any non-user-edited scat or lyric block > 3.6s (> 6 beats) on 4-beat boundaries so the robot hits fresh dance moves every bar
+    paced_lyrics: List[Dict[str, Any]] = []
+    for seg in sorted_lyrics:
+        s_dur = float(seg["end_sec"]) - float(seg["start_sec"])
+        s_beats_in = [b for b in beat_times if float(seg["start_sec"]) + 0.3 <= b <= float(seg["end_sec"]) - 0.3]
+        if not seg.get("is_user_edited") and (s_dur > 3.6 or len(s_beats_in) >= 7):
+            step_b = 4
+            cuts = [float(seg["start_sec"])]
+            if len(s_beats_in) >= step_b:
+                for bi in range(step_b - 1, len(s_beats_in), step_b):
+                    cand = round(float(s_beats_in[bi]), 2)
+                    if (cand - cuts[-1]) >= 1.6 and (float(seg["end_sec"]) - cand) >= 1.4:
+                        cuts.append(cand)
+            else:
+                cur_c = float(seg["start_sec"]) + 2.25
+                while cur_c <= float(seg["end_sec"]) - 1.4:
+                    cuts.append(round(cur_c, 2))
+                    cur_c += 2.25
+            cuts.append(float(seg["end_sec"]))
+            if len(cuts) > 2:
+                for p_i in range(len(cuts) - 1):
+                    p_st = round(cuts[p_i], 2)
+                    p_et = round(cuts[p_i + 1], 2)
+                    p_sb = sec_to_beat_index(p_st, beat_times)
+                    p_eb = max(p_sb + 1, sec_to_beat_index(p_et, beat_times))
+                    sub_seg = dict(seg)
+                    sub_seg["id"] = seg["id"] if p_i == 0 else f"{seg['id']}_p{p_i + 1}"
+                    sub_seg["name"] = f"{seg['name']} ({p_i + 1}/{len(cuts) - 1})"
+                    sub_seg["start_sec"] = p_st
+                    sub_seg["end_sec"] = p_et
+                    sub_seg["duration"] = round(p_et - p_st, 2)
+                    sub_seg["start_beat"] = p_sb
+                    sub_seg["end_beat"] = p_eb
+                    sub_seg["duration_beats"] = p_eb - p_sb
+                    sub_seg["measure"] = p_sb // 4
+                    paced_lyrics.append(sub_seg)
+                continue
+        paced_lyrics.append(seg)
+    sorted_lyrics = paced_lyrics
 
     mouth_env = analysis["mouth_envelope_50hz"] if ("mouth_envelope_50hz" in analysis and isinstance(analysis["mouth_envelope_50hz"], list)) else []
     amp_env = analysis["amplitude_envelope_50hz"] if ("amplitude_envelope_50hz" in analysis and isinstance(analysis["amplitude_envelope_50hz"], list)) else []
@@ -520,31 +595,37 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
             return []
 
         beats_in_gap = [b for b in beat_times if gap_start <= b <= gap_end]
-        if len(beats_in_gap) <= 8 and gap_dur < 5.0:
+        if len(beats_in_gap) <= 4 and gap_dur < 2.8:
             return [_make_gap_chunk(gap_start, gap_end, base_name)]
 
         anchors = _find_acoustic_breakpoints(gap_start, gap_end, beats_in_gap)
         waypoints = [gap_start] + anchors + [gap_end]
 
         cut_points: List[float] = [gap_start]
-        step = 8  # 8-beat (2-bar) musical phrase subdivision between acoustic anchors
+        step = 4  # 4-beat (1-bar, ~2.2s) musical phrase subdivision between acoustic anchors
         for w_idx in range(len(waypoints) - 1):
             seg_st = waypoints[w_idx]
             seg_et = waypoints[w_idx + 1]
             seg_dur = seg_et - seg_st
             seg_beats = [b for b in beats_in_gap if seg_st + 0.25 <= b <= seg_et - 0.25]
 
-            if len(seg_beats) >= 13 or seg_dur >= 7.2:
-                # Anchor 8-beat subdivisions backward from seg_et so bars lock onto the upcoming transition/verse downbeat
+            if len(seg_beats) >= 6:
+                # Anchor 4-beat subdivisions backward from seg_et so bars lock onto the upcoming transition/verse downbeat
                 sub_cuts: List[float] = []
                 idx_cursor = len(seg_beats) - step
                 while idx_cursor >= 0:
                     cand_b = seg_beats[idx_cursor]
-                    if (cand_b - seg_st) >= 2.5 and (seg_et - cand_b) >= 2.5:
+                    if (cand_b - seg_st) >= 1.6 and (seg_et - cand_b) >= 1.6:
                         sub_cuts.append(cand_b)
                     idx_cursor -= step
                 sub_cuts.reverse()
                 cut_points.extend(sub_cuts)
+            elif seg_dur >= 3.6:
+                n_sub = max(2, int(round(seg_dur / 2.25)))
+                for si in range(1, n_sub):
+                    cand_b = round(seg_st + (seg_dur * si) / n_sub, 2)
+                    if (cand_b - seg_st) >= 1.6 and (seg_et - cand_b) >= 1.6:
+                        cut_points.append(cand_b)
 
             if seg_et > cut_points[-1] + 0.2:
                 cut_points.append(seg_et)
@@ -917,9 +998,13 @@ def compile_choreography_tracks(
         interaction = "lead"
         if "interaction" in blk and blk["interaction"]:
             interaction = str(blk["interaction"])
+        blk_type = str(blk["type"]).lower() if "type" in blk and blk["type"] else "lyric"
+        is_scat_blk = (blk_type == "scat") or bool(blk.get("is_scat", False))
         blk_id = blk["id"]
         blk_name = blk["name"]
-        is_intro = (b_et <= first_vocal_sec)
+        # Only hold still on the very first opening bar (< 3.2s) if it precedes vocals;
+        # multi-bar instrumental intros should dance actively rather than standing frozen.
+        is_opening_bar = (blk_idx == 0 and b_st == 0.0 and b_et <= min(3.2, first_vocal_sec))
         next_is_climax = (
             blk_idx + 1 < len(timeline_blocks)
             and timeline_blocks[blk_idx + 1]["id"] in climax_arch_block_ids
@@ -939,6 +1024,12 @@ def compile_choreography_tracks(
 
         is_drop_hit = any(b_st <= d_t <= b_et for d_t in drop_times)
         drop_t_hit = next((d_t for d_t in drop_times if b_st <= d_t <= b_et), b_st)
+        is_high_energy = (
+            is_scat_blk
+            or is_drop_hit
+            or sec_type in ("chorus", "drop", "climax", "solo", "outro")
+            or (not is_vocal and not is_opening_bar)
+        )
 
         # 1. Track 8: Gantry Slider (S8)
         if blk_id in edited_moves_by_channel["s8_gantry"]:
@@ -969,13 +1060,15 @@ def compile_choreography_tracks(
                     else:
                         target_rom = float(gan_cfg["drop_targets_rom"][1])
                     g_spd = int(gan_cfg["speeds"]["drop_glide"])
-            elif interaction == "call_response":
+            elif interaction == "call_response" and not is_scat_blk:
                 # Keep gantry stationary during call-and-response vocal exchanges so 90-degree pedestal turns take center stage
                 g_mode = "hold"
                 target_rom = cur_rom
                 g_spd = int(gan_cfg["speeds"]["hold"])
             else:
                 move_prob = float(gan_cfg["non_drop_move_probability"])
+                if is_high_energy:
+                    move_prob = min(0.92, max(0.84, move_prob * 1.35))
                 full_glide_p = float(gan_cfg["move_type_probabilities"]["full_glide"])
                 early_step_p = float(gan_cfg["move_type_probabilities"]["early_step"])
                 if rng.random() < move_prob:
@@ -993,7 +1086,8 @@ def compile_choreography_tracks(
                         target_rom = round(rng.uniform(float(gan_cfg["normal_targets_rom_left"][0]), float(gan_cfg["normal_targets_rom_left"][1])), 1)
                     min_spd = int(gan_cfg["speeds"]["min_glide"])
                     max_spd = int(gan_cfg["speeds"]["max_glide"])
-                    g_spd = int(min_spd + (max_spd - min_spd) * sec_energy)
+                    eff_energy = max(0.75, sec_energy) if is_high_energy else sec_energy
+                    g_spd = int(min_spd + (max_spd - min_spd) * eff_energy)
                 else:
                     g_mode = "hold"
                     target_rom = cur_rom
@@ -1089,6 +1183,11 @@ def compile_choreography_tracks(
             neck_pitch_rom = float(pitch_cfg["pitch_level_rom"])
 
         # 4. Tracks 2-3: Spine Elevation Group (S2 Lift & S3 Elbow)
+        bounce_cfg = probs["bounce_modifier"]
+        base_bounce_int = float(bounce_cfg["default_intensity"])
+        block_bounce_int = round(min(0.30, base_bounce_int * (2.0 if is_high_energy else 1.5)), 2)
+        block_bounce_target = "body_bounce" if (is_high_energy and rng.random() < 0.70) else rng.choice(bounce_cfg["targets"])
+
         if blk_id in edited_moves_by_channel["spine_gaze"]:
             custom_spine = dict(edited_moves_by_channel["spine_gaze"][blk_id])
             spine_moves.append(custom_spine)
@@ -1100,7 +1199,7 @@ def compile_choreography_tracks(
             start_pose = prev_state["spine_pose"]
             is_climax_arch = (blk_id in climax_arch_block_ids)
 
-            if is_intro:
+            if is_opening_bar:
                 spine_pattern = "hold_stand"
                 mid_pose = "stand"
                 end_pose = "stand"
@@ -1123,21 +1222,23 @@ def compile_choreography_tracks(
             elif start_pose == "stand":
                 available_poses = ["squat", "tiptoe"]  # arch is reserved exclusively for climax blocks
                 spine_r = rng.random()
-                if spine_r < 0.40:
+                hold_thresh = 0.0 if is_high_energy else 0.15
+                dip_thresh = 0.55 if is_high_energy else 0.65
+                if spine_r < hold_thresh:
                     spine_pattern = "hold_stand"
                     mid_pose = "stand"
                     end_pose = "stand"
-                    trans_sec = 0.5
-                elif spine_r < 0.75:
+                    trans_sec = 0.45
+                elif spine_r < dip_thresh:
                     spine_pattern = "stand_dip_stand"
                     mid_pose = rng.choice(available_poses)
                     end_pose = "stand"
-                    trans_sec = 0.4
+                    trans_sec = 0.35
                 else:
                     spine_pattern = "stand_to_pose"
                     mid_pose = rng.choice(available_poses)
                     end_pose = mid_pose
-                    trans_sec = 0.5
+                    trans_sec = 0.45
             else:
                 spine_r = rng.random()
                 if spine_r < 0.40:
@@ -1149,12 +1250,12 @@ def compile_choreography_tracks(
                     spine_pattern = "return_stand_mid"
                     mid_pose = start_pose
                     end_pose = "stand"
-                    trans_sec = 0.5
+                    trans_sec = 0.45
                 else:
                     spine_pattern = "return_stand_late"
                     mid_pose = start_pose
                     end_pose = "stand"
-                    trans_sec = 0.6
+                    trans_sec = 0.55
 
             if mid_pose == "arch":
                 head_pitch_mode = "up"
@@ -1188,8 +1289,8 @@ def compile_choreography_tracks(
                 "transition_sec": trans_sec,
                 "bounce_modifier": {
                     "enabled": True,
-                    "intensity": float(probs["bounce_modifier"]["default_intensity"]),
-                    "target": rng.choice(probs["bounce_modifier"]["targets"]),
+                    "intensity": block_bounce_int,
+                    "target": block_bounce_target,
                 },
             })
 
@@ -1202,8 +1303,8 @@ def compile_choreography_tracks(
             ped_cfg = probs["pedestal_s7"]
             cur_p = prev_state["pedestal_rom"]
             vocal_shift_p = float(ped_cfg["vocal_start_shift_probability"])
-            left_rom = float(ped_cfg["target_rom"]["shift_left"])
-            right_rom = float(ped_cfg["target_rom"]["shift_right"])
+            left_rom = 35.0 if is_scat_blk else float(ped_cfg["target_rom"]["shift_left"])
+            right_rom = 65.0 if is_scat_blk else float(ped_cfg["target_rom"]["shift_right"])
             center_rom = float(ped_cfg["target_rom"]["center"])
             is_final_block = (blk_idx == len(timeline_blocks) - 1)
 
@@ -1215,7 +1316,7 @@ def compile_choreography_tracks(
                 p_mode = "return_center" if cur_p != center_rom else "center_hold"
                 target_p_rom = center_rom
                 trans_beats = float(ped_cfg["transition_beats"]["return_center"])
-            elif interaction == "call_response":
+            elif interaction == "call_response" and not is_scat_blk:
                 # 90-degree pedestal turn back and forth across center (+45.1° at 66.7% ROM <-> -45.1° at 33.3% ROM)
                 if is_adlib:
                     target_p_rom = 33.3
@@ -1225,30 +1326,30 @@ def compile_choreography_tracks(
                     p_mode = "shift_left"
                 p_trans_override = min(0.35, max(0.18, b_dur * 0.45))
                 trans_beats = round(p_trans_override / sec_per_beat, 2)
-            elif interaction == "self_echo":
+            elif interaction == "self_echo" and not is_scat_blk:
                 p_mode = "hold"
                 target_p_rom = cur_p
                 trans_beats = float(ped_cfg["transition_beats"]["hold"])
             else:
-                # Evaluate stage shifts across every phrase block, boosting on section changes, choruses, drops, and instrumental breaks
+                # Evaluate stage shifts across every phrase block, boosting on scat hooks, section changes, choruses, drops, and instrumental breaks
                 shift_prob = vocal_shift_p
-                if is_drop_hit or sec_changed:
-                    shift_prob = min(0.90, max(0.75, vocal_shift_p * 1.5))
+                if is_scat_blk or is_drop_hit or sec_changed:
+                    shift_prob = min(0.92, max(0.85, vocal_shift_p * 1.5))
                 elif not is_vocal:
                     # Instrumental break: work the stage actively instead of freezing at center
-                    shift_prob = min(0.85, max(0.70, vocal_shift_p * 1.4))
-                elif sec_type in ("chorus", "drop", "climax", "solo"):
-                    shift_prob = min(0.80, vocal_shift_p * 1.25)
+                    shift_prob = min(0.88, max(0.75, vocal_shift_p * 1.4))
+                elif sec_type in ("chorus", "drop", "climax", "solo", "outro"):
+                    shift_prob = min(0.85, max(0.75, vocal_shift_p * 1.3))
 
                 if rng.random() < shift_prob:
                     if cur_p == center_rom:
                         target_p_rom = left_rom if rng.random() < 0.5 else right_rom
                         p_mode = "shift_left" if target_p_rom == left_rom else "shift_right"
                     elif cur_p < center_rom:
-                        target_p_rom = right_rom if rng.random() < 0.72 else center_rom
+                        target_p_rom = right_rom if rng.random() < 0.78 else center_rom
                         p_mode = "shift_right" if target_p_rom == right_rom else "center"
                     else:
-                        target_p_rom = left_rom if rng.random() < 0.72 else center_rom
+                        target_p_rom = left_rom if rng.random() < 0.78 else center_rom
                         p_mode = "shift_left" if target_p_rom == left_rom else "center"
                     trans_beats = float(ped_cfg["transition_beats"]["vocal_shift"])
                 else:
@@ -1284,9 +1385,9 @@ def compile_choreography_tracks(
         else:
             torso_cfg = probs["torso_s1"]
             counter_p = float(torso_cfg["audience_counter_probability"])
-            if interaction == "call_response":
+            if interaction == "call_response" and not is_scat_blk:
                 facing_mode = "base_aligned"
-            elif is_drop_hit or sec_type in ("chorus", "drop", "climax", "solo"):
+            elif is_high_energy:
                 facing_mode = "audience_counter"
             else:
                 facing_mode = "audience_counter" if rng.random() < counter_p else "base_aligned"
@@ -1295,10 +1396,12 @@ def compile_choreography_tracks(
             hold_g = float(torso_cfg["hold_groove_intensity"]) if "hold_groove_intensity" in torso_cfg else 0.50
             glide_g = float(torso_cfg["glide_groove_intensity"]) if "glide_groove_intensity" in torso_cfg else 0.35
             s8_cur_mode = str(s8_moves[-1]["mode"]) if (s8_moves and "mode" in s8_moves[-1]) else "hold"
-            if rng.random() < groove_prob:
+            if is_high_energy:
+                groove_intensity = hold_g if s8_cur_mode == "hold" else glide_g
+            elif rng.random() < max(0.75, groove_prob):
                 groove_intensity = hold_g if s8_cur_mode == "hold" else glide_g
             else:
-                groove_intensity = 0.0
+                groove_intensity = round(glide_g * 0.6, 2)
 
             s1_moves.append({
                 "id": f"s1_{blk_id}",
@@ -1320,8 +1423,8 @@ def compile_choreography_tracks(
         else:
             tilt_cfg = probs["head_tilt_s5"]
             tilt_r = rng.random()
-            c_prob = float(tilt_cfg["center_probability"])
-            p_prob = float(tilt_cfg["snap_pulse_probability"])
+            c_prob = 0.18 if is_high_energy else min(0.35, float(tilt_cfg["center_probability"]))
+            p_prob = 0.47 if is_high_energy else max(0.38, float(tilt_cfg["snap_pulse_probability"]))
             
             if tilt_r < c_prob:
                 tilt_mode = "center"
@@ -1365,13 +1468,11 @@ def compile_choreography_tracks(
         if blk_id in edited_master_by_id and "bounce_modifier" in edited_master_by_id[blk_id]:
             blk_with_accent = dict(edited_master_by_id[blk_id])
         else:
-            bounce_cfg = probs["bounce_modifier"]
-            bounce_target = rng.choice(bounce_cfg["targets"])
             blk_with_accent = dict(blk)
             blk_with_accent["bounce_modifier"] = {
                 "enabled": True,
-                "intensity": float(bounce_cfg["default_intensity"]),
-                "target": bounce_target,
+                "intensity": block_bounce_int,
+                "target": block_bounce_target,
             }
         compiled_master_blocks.append(blk_with_accent)
 

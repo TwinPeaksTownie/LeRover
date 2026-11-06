@@ -789,39 +789,44 @@ def align_ground_truth_lyrics(
         lrc_st_val = item.get("lrc_start_sec")
         parts = [p.strip() for p in re.split(r"(\([^)]+\))", txt) if p.strip()]
         if len(parts) > 1:
-            for p in parts:
-                is_adlib = p.startswith("(") and p.endswith(")")
+            for p_idx, p in enumerate(parts):
+                p_scat = is_scat_lyric(p)
+                is_adlib = (p.startswith("(") and p.endswith(")")) and not p_scat
+                part_lrc_st = round(float(lrc_st_val) + p_idx * 1.4, 2) if lrc_st_val is not None else None
                 expanded_lines.append({
                     "text": p,
                     "section_type": sec,
                     "header": hdr,
                     "vocalist": voc,
                     "is_adlib": is_adlib,
-                    "is_scat": is_scat_lyric(p),
+                    "is_scat": p_scat,
                     "in_dialogue_line": True,
-                    "lrc_start_sec": lrc_st_val,
+                    "lrc_start_sec": part_lrc_st,
                 })
         elif len(txt.split()) > 16 and "," in txt:
             clauses = [c.strip() for c in txt.split(",") if c.strip()]
-            for c in clauses:
+            for c_idx, c in enumerate(clauses):
+                c_scat = is_scat_lyric(c)
+                clause_lrc_st = round(float(lrc_st_val) + c_idx * 1.8, 2) if lrc_st_val is not None else None
                 expanded_lines.append({
                     "text": c,
                     "section_type": sec,
                     "header": hdr,
                     "vocalist": voc,
                     "is_adlib": False,
-                    "is_scat": is_scat_lyric(c),
+                    "is_scat": c_scat,
                     "in_dialogue_line": False,
-                    "lrc_start_sec": lrc_st_val,
+                    "lrc_start_sec": clause_lrc_st,
                 })
         else:
+            t_scat = bool(item.get("is_scat", False)) or is_scat_lyric(txt)
             item_copy = dict(item)
             item_copy["text"] = txt
             item_copy["section_type"] = sec
             item_copy["header"] = hdr
             item_copy["vocalist"] = voc
-            item_copy["is_adlib"] = (txt.startswith("(") and txt.endswith(")"))
-            item_copy["is_scat"] = is_scat_lyric(txt)
+            item_copy["is_adlib"] = (txt.startswith("(") and txt.endswith(")")) and not t_scat
+            item_copy["is_scat"] = t_scat
             item_copy["in_dialogue_line"] = False
             item_copy["lrc_start_sec"] = lrc_st_val
             expanded_lines.append(item_copy)
@@ -949,13 +954,14 @@ def align_ground_truth_lyrics(
                     w_obj["start"] = round(w_s, 2)
                     w_obj["end"] = round(max(w_s + 0.04, w_e), 2)
 
+        is_scat_line = bool(item.get("is_scat", False)) or is_scat_lyric(item["text"])
         aligned_lines.append({
             "text": item["text"],
             "section_type": item.get("section_type", "verse"),
             "header": item.get("header", "Verse"),
             "vocalist": item.get("vocalist", ""),
-            "is_adlib": bool(item.get("is_adlib", False)),
-            "is_scat": bool(item.get("is_scat", False)) or is_scat_lyric(item["text"]),
+            "is_adlib": bool(item.get("is_adlib", False)) and not is_scat_line,
+            "is_scat": is_scat_line,
             "in_dialogue_line": bool(item.get("in_dialogue_line", False)),
             "start_sec": round(st, 2),
             "end_sec": round(en, 2),
@@ -963,10 +969,27 @@ def align_ground_truth_lyrics(
             "words": wlist,
         })
 
+    # Resolve any overlapping line timestamps so consecutive blocks never collide in the 50 Hz player
+    aligned_lines.sort(key=lambda x: (float(x["start_sec"]), float(x["end_sec"])))
+    for idx in range(len(aligned_lines) - 1):
+        cur_l = aligned_lines[idx]
+        nxt_l = aligned_lines[idx + 1]
+        if float(cur_l["end_sec"]) > float(nxt_l["start_sec"]):
+            if float(nxt_l["start_sec"]) <= float(cur_l["start_sec"]) + 0.35:
+                mid_split = round(0.5 * (float(cur_l["start_sec"]) + max(float(cur_l["end_sec"]), float(nxt_l["end_sec"]))), 2)
+                cur_l["end_sec"] = max(round(float(cur_l["start_sec"]) + 0.5, 2), mid_split)
+                nxt_l["start_sec"] = cur_l["end_sec"]
+                if float(nxt_l["end_sec"]) <= float(nxt_l["start_sec"]) + 0.3:
+                    nxt_l["end_sec"] = round(float(nxt_l["start_sec"]) + 1.2, 2)
+            else:
+                cur_l["end_sec"] = round(float(nxt_l["start_sec"]), 2)
+            cur_l["duration"] = round(float(cur_l["end_sec"]) - float(cur_l["start_sec"]), 2)
+            nxt_l["duration"] = round(float(nxt_l["end_sec"]) - float(nxt_l["start_sec"]), 2)
+
     # Run acoustic voiceprint diarization to assign ad-lib vocalists and tag call_response exchanges
     aligned_lines = diarize_aligned_blocks(aligned_lines, y_16k)
 
-    # Coalesce consecutive scat sub-lines or short non-dialogue half-bar lines (< 2.3s) in the same section & vocalist
+    # Coalesce only very short consecutive half-bar lines (< 1.8s) up to 3.2s; keep each 4-beat scat phrase discrete
     coalesced: List[Dict[str, Any]] = []
     for line in aligned_lines:
         if not coalesced:
@@ -975,11 +998,7 @@ def align_ground_truth_lyrics(
         prev = coalesced[-1]
         gap = line["start_sec"] - prev["end_sec"]
         combined_dur = line["end_sec"] - prev["start_sec"]
-        if prev.get("is_scat") and line.get("is_scat") and gap < 1.5 and combined_dur <= 12.0:
-            prev["end_sec"] = line["end_sec"]
-            prev["duration"] = round(prev["end_sec"] - prev["start_sec"], 2)
-            prev["words"] = prev["words"] + line["words"]
-        elif (
+        if (
             not prev.get("is_adlib")
             and not line.get("is_adlib")
             and not prev.get("is_scat")
@@ -991,9 +1010,10 @@ def align_ground_truth_lyrics(
             and prev["section_type"] == line["section_type"]
             and prev.get("header") == line.get("header")
             and prev.get("vocalist") == line.get("vocalist")
-            and gap < 0.85
-            and (prev["duration"] < 2.3 or line["duration"] < 1.8)
-            and combined_dur <= 5.5
+            and gap < 0.65
+            and prev["duration"] < 1.8
+            and line["duration"] < 1.8
+            and combined_dur <= 3.2
         ):
             prev["text"] = f"{prev['text']} / {line['text']}"
             prev["end_sec"] = line["end_sec"]
@@ -1003,30 +1023,37 @@ def align_ground_truth_lyrics(
             coalesced.append(dict(line))
 
     # If the song already contains scat hooks (e.g. "(Pa-pa-ra-pa-ra)") and active vocal scatting continues
-    # into the unannotated outro (> 3.0s after the final lyric block), add an explicit outro scat block.
+    # into the unannotated outro (> 3.0s after the final lyric block), slice the outro scat reprise into ~2.25s dance phrases.
     has_scat_in_song = any(b.get("is_scat") for b in coalesced)
     if has_scat_in_song and coalesced:
         last_en = float(coalesced[-1]["end_sec"])
-        outro_st_idx = int(round((last_en + 0.6) * fps))
+        outro_st_idx = int(round((last_en + 0.4) * fps))
         outro_active = [idx for idx in range(outro_st_idx, len(mouth_envelope)) if mouth_envelope[idx] >= 10.0]
         if len(outro_active) >= int(1.5 * fps):
             o_st = round(outro_active[0] / float(fps), 2)
             o_en = round(min(total_dur, (outro_active[-1] + 5) / float(fps)), 2)
             if (o_en - o_st) >= 2.0:
                 sample_scat_txt = next((b["text"] for b in coalesced if b.get("is_scat")), "(Pa-pa-ra-pa-ra)")
-                coalesced.append({
-                    "text": sample_scat_txt,
-                    "section_type": "outro",
-                    "header": "Outro",
-                    "vocalist": coalesced[-1].get("vocalist", ""),
-                    "is_adlib": True,
-                    "is_scat": True,
-                    "interaction": "self_echo",
-                    "start_sec": o_st,
-                    "end_sec": o_en,
-                    "duration": round(o_en - o_st, 2),
-                    "words": [{"word": sample_scat_txt, "start": o_st, "end": o_en}],
-                })
+                phrase_step = 2.27
+                cur_o = o_st
+                while cur_o < o_en - 0.5:
+                    nxt_o = round(min(o_en, cur_o + phrase_step), 2)
+                    if (o_en - nxt_o) < 1.1:
+                        nxt_o = o_en
+                    coalesced.append({
+                        "text": sample_scat_txt,
+                        "section_type": "outro",
+                        "header": "Outro",
+                        "vocalist": coalesced[-1].get("vocalist", ""),
+                        "is_adlib": False,
+                        "is_scat": True,
+                        "interaction": "lead",
+                        "start_sec": round(cur_o, 2),
+                        "end_sec": round(nxt_o, 2),
+                        "duration": round(nxt_o - cur_o, 2),
+                        "words": [{"word": sample_scat_txt, "start": round(cur_o, 2), "end": round(nxt_o, 2)}],
+                    })
+                    cur_o = nxt_o
 
     blocks = []
     for idx, b in enumerate(coalesced, start=1):
@@ -1041,8 +1068,8 @@ def align_ground_truth_lyrics(
             "section_type": b["section_type"],
             "section_header": b["header"],
             "vocalist": b.get("vocalist", ""),
-            "is_adlib": bool(b.get("is_adlib", False)),
-            "interaction": str(b.get("interaction", "lead")),
+            "is_adlib": bool(b.get("is_adlib", False)) and not is_scat_blk,
+            "interaction": "lead" if is_scat_blk else str(b.get("interaction", "lead")),
             "is_user_edited": False,
             "start_sec": b["start_sec"],
             "end_sec": b["end_sec"],
