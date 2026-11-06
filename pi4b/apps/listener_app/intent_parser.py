@@ -22,6 +22,20 @@ with open(CONFIG_PATH, "r", encoding="utf-8") as f:
 
 APP_ALIAS_MAP: Dict[str, str] = _CONFIG["app_aliases"]
 POSTURE_COMMANDS: Dict[str, str] = _CONFIG["posture_aliases"]
+SONG_ALIAS_MAP: Dict[str, str] = _CONFIG["song_aliases"]
+
+
+def resolve_song_alias(query: str) -> Optional[str]:
+    """Resolves a sanitized spoken song query against explicit phonetic song_aliases."""
+    q = query.strip().lower()
+    if not q:
+        return None
+    if q in SONG_ALIAS_MAP:
+        return str(SONG_ALIAS_MAP[q])
+    for alias in sorted(SONG_ALIAS_MAP.keys(), key=len, reverse=True):
+        if re.search(rf"\b{re.escape(alias)}\b", q):
+            return str(SONG_ALIAS_MAP[alias])
+    return None
 
 POSTURE_PATTERNS = [
     (re.compile(r"\bstand\s+up\b"), "stand"),
@@ -117,9 +131,14 @@ def parse_intent(text: str) -> Dict[str, Any]:
         # Remove trailing "song" or "track" if present
         title = re.sub(r"\s+(?:song|track)$", "", title).strip()
         if title:
-            return {"intent": "PLAY_SONG", "title": title, "raw": raw_clean}
+            aliased_title = resolve_song_alias(title)
+            return {"intent": "PLAY_SONG", "title": aliased_title if aliased_title else title, "raw": raw_clean}
 
-    # 6. Direct song title lookup fallback (e.g. "red wine supernova", "redwine supernova", "peaches")
+    # 6. Direct song title lookup fallback (e.g. "bad tamales and dill", "red wine supernova", "peaches")
+    aliased_direct = resolve_song_alias(raw_clean)
+    if aliased_direct is not None:
+        return {"intent": "PLAY_SONG", "title": aliased_direct, "raw": raw_clean}
+
     try:
         from apps.listener_app.song_pipeline import find_beat_bandit_track, find_compiled_sequence
         matched_track = find_beat_bandit_track(raw_clean)

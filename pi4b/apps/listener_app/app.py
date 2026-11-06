@@ -72,6 +72,8 @@ def load_listener_config() -> Dict[str, Any]:
     _ = cfg["feedback"]["listening_action"]
     _ = cfg["feedback"]["unrecognized_prompt"]
     _ = cfg["app_aliases"]
+    _ = cfg["posture_aliases"]
+    _ = cfg["song_aliases"]
     return cfg
 
 

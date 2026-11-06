@@ -103,6 +103,25 @@
     "bang your dead": "play_dead",
     "bang you are dead": "play_dead"
   },
+  "song_aliases": {
+    "bad tamales and dill": "Badtameez Dil",
+    "bad tamales and deal": "Badtameez Dil",
+    "bad tamales dill": "Badtameez Dil",
+    "bad tamales deal": "Badtameez Dil",
+    "bad tamales": "Badtameez Dil",
+    "bad tamale and dill": "Badtameez Dil",
+    "bad tamale and deal": "Badtameez Dil",
+    "bad tamale": "Badtameez Dil",
+    "bad tommys deal": "Badtameez Dil",
+    "bad tommy deal": "Badtameez Dil",
+    "bad timmys deal": "Badtameez Dil",
+    "bad tummy deal": "Badtameez Dil",
+    "bad to me deal": "Badtameez Dil",
+    "bad to me still": "Badtameez Dil",
+    "but the knees deal": "Badtameez Dil",
+    "bad knees deal": "Badtameez Dil",
+    "badtameez dil": "Badtameez Dil"
+  },
   "network": {
     "pi4b_port": 8085,
     "mac_port": 8086,

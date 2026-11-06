@@ -120,6 +120,16 @@ def load_fuzzy_threshold() -> float:
     return float(cfg["vad"]["fuzzy_match_threshold"])
 
 
+def load_song_aliases() -> Dict[str, str]:
+    """Loads phonetic song aliases from config.json fail-fast."""
+    cfg_path = Path(__file__).resolve().parent / "config.json"
+    if not cfg_path.exists():
+        raise FileNotFoundError(f"Missing required ListenerApp config: {cfg_path}")
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    return dict(cfg["song_aliases"])
+
+
 def find_beat_bandit_track(
     query: str,
     manifest_path: Optional[Path] = None,
@@ -148,6 +158,15 @@ def find_beat_bandit_track(
         return None
 
     clean_query = re.sub(r"\b(?:the\s+song|song|the\s+track|track)\b", "", clean_query).strip()
+
+    song_aliases = load_song_aliases()
+    if clean_query in song_aliases:
+        clean_query = re.sub(r"[^\w\s]", "", song_aliases[clean_query].lower()).strip()
+    else:
+        for alias in sorted(song_aliases.keys(), key=len, reverse=True):
+            if re.search(rf"\b{re.escape(alias)}\b", clean_query):
+                clean_query = re.sub(r"[^\w\s]", "", song_aliases[alias].lower()).strip()
+                break
 
     spaceless_query = clean_query.replace(" ", "")
 
