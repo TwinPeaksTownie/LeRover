@@ -1,0 +1,29 @@
+{
+  "female_f0_threshold_hz": 245.0,
+  "uncredited_female_override_margin_hz": 45.0,
+  "span_merge_gap_sec": 0.5,
+  "span_fade_sec": 0.03,
+  "span_ramp_in_sec": 0.45,
+  "span_ramp_out_sec": 0.55,
+  "frame_f0": {
+    "hop_sec": 0.02,
+    "fmin_hz": 80.0,
+    "fmax_hz": 700.0,
+    "rms_gate_percentile": 40.0,
+    "window_sec": 0.5,
+    "min_female_ratio": 0.25,
+    "max_male_ratio": 0.1,
+    "max_silent_gap_sec": 0.5,
+    "max_extend_sec": 8.0,
+    "min_standalone_sec": 1.0
+  },
+  "pi_mix": {
+    "female_vocal_duck_gain": 0.28,
+    "chorus_inst_boost_db": 1.8
+  },
+  "reachy_stream": {
+    "bed_gain_db": -8.5,
+    "chorus_bed_gain_db": -5.5,
+    "vocal_gain_db": 1.0
+  }
+}

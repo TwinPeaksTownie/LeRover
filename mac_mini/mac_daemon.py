@@ -26,6 +26,9 @@ try:
         download_audio_from_youtube,
         search_youtube_candidates,
         analyze_track_dual_engine,
+        diarize_male_female_singers,
+        load_duet_config,
+        render_duet_stems,
     )
     from mac_mini.lyrics_service import (
         resolve_track_metadata,
@@ -37,6 +40,9 @@ except ImportError:
         download_audio_from_youtube,
         search_youtube_candidates,
         analyze_track_dual_engine,
+        diarize_male_female_singers,
+        load_duet_config,
+        render_duet_stems,
     )
     from lyrics_service import (
         resolve_track_metadata,
@@ -158,7 +164,30 @@ class UnifiedDaemonHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json({"error": "Lyrics not found"}, 404)
         elif path.startswith("/api/audio/"):
             track_id = path.replace("/api/audio/", "").strip("/")
-            wav_path = CACHE_DIR / f"{track_id}.wav"
+            query_params = urllib.parse.parse_qs(parsed.query)
+            stem = query_params.get("stem", [""])[0].strip()
+            if track_id.endswith("_pi_mix"):
+                base_id = track_id[:-7]
+                wav_path = CACHE_DIR / f"{base_id}_pi_mix.wav"
+            elif track_id.endswith("_reachy_vocals"):
+                base_id = track_id[:-14]
+                wav_path = CACHE_DIR / f"{base_id}_reachy_vocals.wav"
+            elif track_id.endswith("_reachy_stream"):
+                base_id = track_id[:-14]
+                wav_path = CACHE_DIR / f"{base_id}_reachy_stream.wav"
+            elif track_id.endswith("_vocals"):
+                base_id = track_id[:-7]
+                wav_path = CACHE_DIR / f"{base_id}_vocals.wav"
+            elif stem == "pi_mix":
+                wav_path = CACHE_DIR / f"{track_id}_pi_mix.wav"
+            elif stem == "reachy_vocals":
+                wav_path = CACHE_DIR / f"{track_id}_reachy_vocals.wav"
+            elif stem == "reachy_stream":
+                wav_path = CACHE_DIR / f"{track_id}_reachy_stream.wav"
+            elif stem == "vocals":
+                wav_path = CACHE_DIR / f"{track_id}_vocals.wav"
+            else:
+                wav_path = CACHE_DIR / f"{track_id}.wav"
             if wav_path.exists():
                 data = wav_path.read_bytes()
                 self.send_response(200)
@@ -168,7 +197,7 @@ class UnifiedDaemonHandler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
             else:
-                self._send_json({"error": "Audio file not found"}, 404)
+                self._send_json({"error": f"Audio file not found: {wav_path.name}"}, 404)
         else:
             self._send_json({"status": "ok", "service": "unified_mac_daemon_8086"})
 
@@ -263,6 +292,45 @@ class UnifiedDaemonHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(manifest)
             except Exception as e:
                 logger.error(f"Analysis error: {e}", exc_info=True)
+                self._send_json({"error": str(e)}, 500)
+
+        elif parsed.path == "/api/render_duet_stems":
+            track_id = str(body.get("track_id", "")).strip()
+            if not track_id:
+                self._send_json({"error": "Missing required parameter 'track_id'"}, 400)
+                return
+            reachy_singer = int(body.get("reachy_singer", 2))
+            manifest_path = CACHE_DIR / f"{track_id}_manifest.json"
+            if not manifest_path.exists():
+                self._send_json({"error": f"Manifest not found for {track_id}"}, 404)
+                return
+            try:
+                with open(manifest_path, "r", encoding="utf-8") as f:
+                    manifest = json.load(f)
+                lyrics_blocks = body.get("lyrics") or manifest.get("lyrics", [])
+                vocals_wav = CACHE_DIR / f"{track_id}_vocals.wav"
+                if not any("singer" in b for b in lyrics_blocks):
+                    lyrics_blocks, singers_meta = diarize_male_female_singers(
+                        lyrics_blocks,
+                        vocals_wav,
+                        female_f0_threshold_hz=float(load_duet_config()["female_f0_threshold_hz"]),
+                    )
+                    manifest["singers_meta"] = singers_meta
+                manifest["lyrics"] = lyrics_blocks
+                stems_info = render_duet_stems(track_id, lyrics_blocks, reachy_singer=reachy_singer)
+                manifest["duet_stems"] = stems_info
+                if "singers_meta" in manifest and isinstance(manifest["singers_meta"], dict):
+                    manifest["singers_meta"]["reachy_singer"] = reachy_singer
+                with open(manifest_path, "w", encoding="utf-8") as f:
+                    json.dump(manifest, f, indent=2)
+                self._send_json({
+                    "status": "ok",
+                    "track_id": track_id,
+                    "singers_meta": manifest.get("singers_meta"),
+                    "duet_stems": stems_info,
+                })
+            except Exception as e:
+                logger.error(f"Duet stem render error for {track_id}: {e}", exc_info=True)
                 self._send_json({"error": str(e)}, 500)
 
         elif parsed.path == "/api/search":

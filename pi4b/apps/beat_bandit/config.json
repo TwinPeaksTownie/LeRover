@@ -17,6 +17,13 @@
   },
   "audio_engine": "pygame",
   "audio_driver": "pulse",
-  "sync_mode": "master_audio_clock"
+  "sync_mode": "master_audio_clock",
+  "duet": {
+    "reachy_host": "192.168.0.87",
+    "reachy_port": 8042,
+    "default_reachy_singer": 2,
+    "reachy_audio_latency_sec": 0.0,
+    "request_timeout_sec": 4.0
+  }
 }
 

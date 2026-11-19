@@ -657,6 +657,10 @@ def execute_mac_analysis(target_track: Dict[str, Any]) -> Dict[str, Any]:
     analysis = audio_client.fetch_analysis(url_or_id=url, track_id=vid)
     logger.info("Downloading analyzed WAV for '%s' (%s) from Mac Mini...", raw_title, vid)
     wav_path = audio_client.download_wav(track_id=vid)
+    try:
+        audio_client.download_wav(track_id=vid, stem="pi_mix")
+    except Exception as stem_err:
+        logger.debug("Optional pi_mix stem download skipped for '%s': %s", vid, stem_err)
     song_title, artist = sanitize_title_and_artist(raw_title)
 
     manifest_file = lib_dir / "manifest.json"

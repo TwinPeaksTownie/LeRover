@@ -369,6 +369,10 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
                 vocalist_val = sec_header.split(":", 1)[1].strip()
             is_adlib_val = bool(seg["is_adlib"]) if "is_adlib" in seg else False
             interaction_val = str(seg["interaction"]) if "interaction" in seg and seg["interaction"] else "lead"
+            singer_val = seg["singer"] if "singer" in seg else 1
+            vocal_gender_val = str(seg["vocal_gender"]) if "vocal_gender" in seg else "male"
+            target_robot_val = str(seg["target_robot"]) if "target_robot" in seg else "rover"
+            pitch_f0_val = float(seg["pitch_f0_hz"]) if "pitch_f0_hz" in seg else 0.0
 
             sorted_lyrics.append({
                 "id": seg_id,
@@ -382,6 +386,10 @@ def partition_timeline_into_blocks(analysis: Dict[str, Any], duration: float) ->
                 "vocalist": vocalist_val,
                 "is_adlib": is_adlib_val,
                 "interaction": interaction_val,
+                "singer": singer_val,
+                "vocal_gender": vocal_gender_val,
+                "target_robot": target_robot_val,
+                "pitch_f0_hz": pitch_f0_val,
                 "is_user_edited": is_edited,
                 "start_sec": round(st, 2),
                 "end_sec": round(et, 2),
@@ -1149,7 +1157,10 @@ def compile_choreography_tracks(
         if blk_id in edited_moves_by_channel["s6_jaw"]:
             jaw_moves.append(dict(edited_moves_by_channel["s6_jaw"][blk_id]))
         else:
-            jaw_mode = "singing" if is_vocal else "closed"
+            blk_singer = blk["singer"] if "singer" in blk else 1
+            blk_target_robot = str(blk["target_robot"]) if "target_robot" in blk else "rover"
+            is_reachy_only_turn = (blk_target_robot == "reachy_mini") or (blk_singer == 2)
+            jaw_mode = "singing" if (is_vocal and not is_reachy_only_turn) else "closed"
             jaw_moves.append({
                 "id": f"jw_{blk_id}",
                 "block_id": blk_id,
@@ -1157,6 +1168,8 @@ def compile_choreography_tracks(
                 "start_sec": b_st,
                 "end_sec": b_et,
                 "jaw_mode": jaw_mode,
+                "singer": blk_singer,
+                "target_robot": blk_target_robot,
                 "max_open_rom": 45.0,
             })
 

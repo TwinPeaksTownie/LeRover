@@ -40,12 +40,48 @@ def get_configured_volume_pct() -> int:
         cfg = json.load(f)
     return int(cfg["volume"]["volume_pct"])
 
+def _pulse_env():
+    env = dict(os.environ)
+    env["XDG_RUNTIME_DIR"] = "/run/user/1000"
+    env["PULSE_SERVER"] = "unix:/run/user/1000/pulse/native"
+    return env
+
+
+def prepare_audio_sink():
+    """Stops any stale paplay process and applies configured PulseAudio volume upfront
+    so subsequent play_audio_fast() calls launch with zero blocking subprocess overhead.
+    """
+    try:
+        subprocess.run(
+            ["killall", "paplay"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        vol_pct = get_configured_volume_pct()
+        subprocess.run(
+            ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{vol_pct}%"],
+            env=_pulse_env(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except Exception as e:
+        logger.debug("prepare_audio_sink notice: %s", e)
+
+
+def play_audio_fast(target_wav: str):
+    """Launches paplay immediately with no blocking killall/pactl overhead."""
+    try:
+        subprocess.Popen(["paplay", "--latency-msec=20", target_wav], env=_pulse_env())
+    except Exception as e:
+        logger.debug("paplay fast launch failed: %s", e)
+
+
 def play_audio(target_wav: str):
     try:
         vol_pct = get_configured_volume_pct()
-        env = dict(os.environ)
-        env["XDG_RUNTIME_DIR"] = "/run/user/1000"
-        env["PULSE_SERVER"] = "unix:/run/user/1000/pulse/native"
+        env = _pulse_env()
         subprocess.run(
             ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{vol_pct}%"],
             env=env,

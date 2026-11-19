@@ -213,14 +213,19 @@ class BeatBanditAudioClient:
 
         self.playback_start_time = 0.0
         self._is_playing = False
+        if _inproc_audio_player is not None and hasattr(_inproc_audio_player, "prepare_audio_sink"):
+            _inproc_audio_player.prepare_audio_sink()
         logger.info("Audio track '%s' prepared for daemon playback.", self.active_wav_path)
         return True
 
     def start_playback(self) -> bool:
         """Dispatches track playback to Pi 4B audio engine."""
         if _inproc_audio_player is not None:
-            _inproc_audio_player.stop_audio()
-            _inproc_audio_player.play_audio(self.active_wav_path)
+            if hasattr(_inproc_audio_player, "play_audio_fast"):
+                _inproc_audio_player.play_audio_fast(self.active_wav_path)
+            else:
+                _inproc_audio_player.stop_audio()
+                _inproc_audio_player.play_audio(self.active_wav_path)
             self.playback_start_time = time.time()
             self._is_playing = True
             logger.info("Track playback dispatched in-process via audio_player: %s", self.active_wav_path)
@@ -273,21 +278,28 @@ class BeatBanditAudioClient:
 
         return analysis
 
-    def download_wav(self, track_id: str, mac_ip: Optional[str] = None) -> str:
-        """Downloads cached WAV file from Mac Mini to local library directory."""
-        dest_path = str(self.library_dir / f"{track_id}.wav")
+    def download_wav(self, track_id: str, mac_ip: Optional[str] = None, stem: str = "") -> str:
+        """Downloads cached WAV file (or duet stem) from Mac Mini to local library directory."""
+        suffix = f"_{stem}" if stem else ""
+        dest_path = str(self.library_dir / f"{track_id}{suffix}.wav")
         if os.path.exists(dest_path) and os.path.getsize(dest_path) > 1000:
             return dest_path
 
         target_mac = mac_ip or network_resolver.get_mac_ip(prefer_port=8086)
-        audio_dl_url = f"http://{target_mac}:8086/api/audio/{track_id}"
+        audio_dl_url = f"http://{target_mac}:8086/api/audio/{track_id}{suffix}"
         logger.info(f"Downloading WAV audio from {audio_dl_url}...")
         urllib.request.urlretrieve(audio_dl_url, dest_path)
 
         if not os.path.exists(dest_path) or os.path.getsize(dest_path) < 1000:
-            raise RuntimeError(f"Failed to retrieve WAV audio for track '{track_id}'")
+            raise RuntimeError(f"Failed to retrieve WAV audio for track '{track_id}' (stem='{stem}')")
 
         return dest_path
+
+    def get_mac_audio_url(self, track_id: str, stem: str = "", mac_ip: Optional[str] = None) -> str:
+        """Returns the Mac Mini HTTP URL for a track WAV or duet stem."""
+        target_mac = mac_ip or network_resolver.get_mac_ip(prefer_port=8086)
+        suffix = f"_{stem}" if stem else ""
+        return f"http://{target_mac}:8086/api/audio/{track_id}{suffix}"
 
     def dispatch_playback(self, wav_path: str, start_sec: float = 0.0, end_sec: Optional[float] = None) -> bool:
         """Unified playback dispatch: prepares and starts audio."""

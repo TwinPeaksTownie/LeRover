@@ -16,7 +16,7 @@ import logging
 import re
 import sys
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 
 import numpy as np
 import soundfile as sf
@@ -64,6 +64,15 @@ except ImportError:
 
 CACHE_DIR = BASE_DIR / "audio_cache"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
+_MAC_DUET_CONFIG_PATH = BASE_DIR / "config" / "duet_config.json"
+_REPO_DUET_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "duet_config.json"
+
+
+def load_duet_config() -> Dict[str, Any]:
+    """Loads duet span-refinement and Reachy stream mix settings (config/duet_config.json)."""
+    cfg_path = _MAC_DUET_CONFIG_PATH if _MAC_DUET_CONFIG_PATH.exists() else _REPO_DUET_CONFIG_PATH
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        return json.load(f)
 _CACHED_WHISPER_MODEL = None
 
 logger = logging.getLogger("so101.audio_analyzer")
@@ -502,6 +511,429 @@ def extract_lyrics_and_breath(
     return blocks
 
 
+def estimate_block_pitch_f0(
+    y_16k: np.ndarray,
+    start_sec: float,
+    end_sec: float,
+    sr: int = 16000,
+) -> float:
+    """Computes the median fundamental frequency (F0 in Hz) of voiced frames in a vocal block
+    using YIN pitch estimation (75 Hz - 500 Hz).
+    """
+    st_idx = max(0, int(start_sec * sr))
+    en_idx = min(len(y_16k), int(end_sec * sr))
+    seg = y_16k[st_idx:en_idx]
+    if len(seg) < 1024:
+        return 0.0
+    f0 = librosa.yin(seg, fmin=75, fmax=500, sr=sr, frame_length=1024, hop_length=256)
+    rms = librosa.feature.rms(y=seg, frame_length=1024, hop_length=256)[0]
+    rms_thresh = float(np.percentile(rms, 35)) if len(rms) > 2 else 0.0
+    valid = (rms >= rms_thresh) & (f0 > 80.0) & (f0 < 480.0)
+    if not np.any(valid):
+        return 0.0
+    return round(float(np.median(f0[valid])), 1)
+
+
+def diarize_male_female_singers(
+    blocks: List[Dict[str, Any]],
+    vocals_wav_path: Path,
+    female_f0_threshold_hz: float = 245.0,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Diarizes vocal blocks into Male (Singer 1 -> Rover) and Female (Singer 2 -> Reachy Mini)
+    using YIN F0 pitch estimation aggregated per named Genius vocalist (with per-block F0 fallback).
+    """
+    if not blocks or not vocals_wav_path.exists():
+        return blocks, {
+            "mode": "male_female_f0",
+            "female_f0_threshold_hz": female_f0_threshold_hz,
+            "vocalist_median_f0_hz": {},
+            "singer_1": {"role": "male", "target": "rover", "vocalists": [], "block_count": 0},
+            "singer_2": {"role": "female", "target": "reachy_mini", "vocalists": [], "block_count": 0},
+            "reachy_singer": 2,
+        }
+
+    y_16k, sr_16k = librosa.load(str(vocals_wav_path), sr=16000, mono=True)
+    vocalist_f0_samples: Dict[str, List[float]] = {}
+    for b in blocks:
+        f0_hz = estimate_block_pitch_f0(y_16k, float(b["start_sec"]), float(b["end_sec"]), sr=sr_16k)
+        b["pitch_f0_hz"] = f0_hz
+        voc = str(b.get("vocalist") or "").strip()
+        is_multi = any(tok in voc.lower() for tok in ("&", " and ", ",", "all", "both"))
+        if voc and not is_multi and f0_hz > 0.0 and not b.get("is_adlib", False):
+            vocalist_f0_samples.setdefault(voc, []).append(f0_hz)
+
+    for b in blocks:
+        voc = str(b.get("vocalist") or "").strip()
+        is_multi = any(tok in voc.lower() for tok in ("&", " and ", ",", "all", "both"))
+        f0_hz = float(b.get("pitch_f0_hz", 0.0))
+        if voc and not is_multi and voc not in vocalist_f0_samples and f0_hz > 0.0:
+            vocalist_f0_samples.setdefault(voc, []).append(f0_hz)
+
+    vocalist_median_f0: Dict[str, float] = {
+        voc: round(float(np.median(vals)), 1)
+        for voc, vals in vocalist_f0_samples.items()
+        if vals
+    }
+
+    male_vocalists: List[str] = []
+    female_vocalists: List[str] = []
+    s1_count = 0
+    s2_count = 0
+
+    for b in blocks:
+        voc = str(b.get("vocalist") or "").strip()
+        f0_hz = float(b.get("pitch_f0_hz", 0.0))
+        is_multi = any(tok in voc.lower() for tok in ("&", " and ", ",", "all", "both"))
+
+        if is_multi:
+            b["vocal_gender"] = "both"
+            b["singer"] = "both"
+            b["target_robot"] = "both"
+            continue
+
+        ref_f0 = vocalist_median_f0.get(voc, f0_hz)
+        block_dur = max(0.0, float(b["end_sec"]) - float(b["start_sec"]))
+        is_adlib = bool(b.get("is_adlib", False))
+        override_margin = float(load_duet_config()["uncredited_female_override_margin_hz"])
+        is_female = ref_f0 >= female_f0_threshold_hz or (
+            not is_adlib
+            and block_dur >= 2.0
+            and f0_hz >= (female_f0_threshold_hz + override_margin)
+        )
+
+        if is_female:
+            b["vocal_gender"] = "female"
+            b["singer"] = 2
+            b["target_robot"] = "reachy_mini"
+            s2_count += 1
+            if voc and voc not in female_vocalists:
+                female_vocalists.append(voc)
+        else:
+            b["vocal_gender"] = "male"
+            b["singer"] = 1
+            b["target_robot"] = "rover"
+            s1_count += 1
+            if voc and voc not in male_vocalists:
+                male_vocalists.append(voc)
+
+    singers_meta = {
+        "mode": "male_female_f0",
+        "female_f0_threshold_hz": female_f0_threshold_hz,
+        "vocalist_median_f0_hz": vocalist_median_f0,
+        "singer_1": {
+            "role": "male",
+            "target": "rover",
+            "vocalists": male_vocalists,
+            "block_count": s1_count,
+        },
+        "singer_2": {
+            "role": "female",
+            "target": "reachy_mini",
+            "vocalists": female_vocalists,
+            "block_count": s2_count,
+        },
+        "reachy_singer": 2,
+    }
+    return blocks, singers_meta
+
+
+def refine_reachy_spans_with_frame_f0(
+    raw_spans: List[List[float]],
+    lyrics_blocks: List[Dict[str, Any]],
+    reachy_singer: int,
+    vocals_mono_16k: np.ndarray,
+    female_f0_threshold_hz: float,
+    frame_cfg: Dict[str, Any],
+) -> Tuple[List[List[float]], Dict[str, Any]]:
+    """Extends Reachy singer spans through contiguous female-pitched frames (held notes and
+    phrase tails that the word aligner leaves outside lyric blocks) and adds standalone
+    female phrases that fall outside every lyric block.
+
+    Never extends into a lyric block assigned to another singer.
+    """
+    sr = 16000
+    hop_sec = float(frame_cfg["hop_sec"])
+    hop = int(round(hop_sec * sr))
+    f0, voiced, _ = librosa.pyin(
+        vocals_mono_16k,
+        fmin=float(frame_cfg["fmin_hz"]),
+        fmax=float(frame_cfg["fmax_hz"]),
+        sr=sr,
+        frame_length=hop * 4,
+        hop_length=hop,
+    )
+    rms = librosa.feature.rms(y=vocals_mono_16k, frame_length=hop * 4, hop_length=hop)[0]
+    n = min(len(f0), len(rms))
+    f0 = np.nan_to_num(f0[:n])
+    voiced = voiced[:n]
+    gate = rms[:n] > np.percentile(rms[:n], float(frame_cfg["rms_gate_percentile"]))
+    female = voiced & gate & (f0 >= female_f0_threshold_hz)
+    male = voiced & gate & (f0 > 0.0) & (f0 < female_f0_threshold_hz)
+
+    barrier = np.zeros(n, dtype=bool)
+    covered = np.zeros(n, dtype=bool)
+    for b in lyrics_blocks:
+        st_f = max(0, int(float(b["start_sec"]) / hop_sec))
+        en_f = min(n, int(float(b["end_sec"]) / hop_sec) + 1)
+        covered[st_f:en_f] = True
+        if b.get("singer") != reachy_singer:
+            barrier[st_f:en_f] = True
+
+    win = max(1, int(round(float(frame_cfg["window_sec"]) / hop_sec)))
+    min_fem = float(frame_cfg["min_female_ratio"]) * win
+    max_male = float(frame_cfg["max_male_ratio"]) * win
+    max_gap_windows = int(round(float(frame_cfg["max_silent_gap_sec"]) / float(frame_cfg["window_sec"])))
+    max_ext_frames = int(round(float(frame_cfg["max_extend_sec"]) / hop_sec))
+
+    def _window_kind(a: int, b: int) -> str:
+        if a < 0 or b > n or a >= b or np.any(barrier[a:b]):
+            return "stop"
+        if male[a:b].sum() > max_male:
+            return "stop"
+        if female[a:b].sum() >= min_fem:
+            return "female"
+        return "silent"
+
+    def _extend(edge_f: int, direction: int) -> int:
+        best = edge_f
+        cur = edge_f
+        gaps = 0
+        while abs(cur - edge_f) < max_ext_frames:
+            a, b = (cur, cur + win) if direction > 0 else (cur - win, cur)
+            kind = _window_kind(a, b)
+            if kind == "stop":
+                break
+            cur = b if direction > 0 else a
+            if kind == "female":
+                best = cur
+                gaps = 0
+            else:
+                gaps += 1
+                if gaps > max_gap_windows:
+                    break
+        # Fine 20ms frame-by-frame trim right up to a barrier so pickup words
+        # (like "I got that..." right after a male verse ends) are never clipped
+        # by coarse 0.5s window overshoot.
+        fine_cur = best
+        fine_gaps = 0
+        while abs(fine_cur - edge_f) < max_ext_frames:
+            nxt = fine_cur + direction
+            if nxt < 0 or nxt >= n or barrier[nxt] or male[nxt]:
+                break
+            fine_cur = nxt
+            if female[nxt]:
+                best = fine_cur
+                fine_gaps = 0
+            else:
+                fine_gaps += 1
+                if fine_gaps > 4:  # allow up to 80ms micro-unvoiced consonant
+                    break
+        return best
+
+    refined: List[List[float]] = []
+    extended_sec = 0.0
+    for st_sec, en_sec in raw_spans:
+        st_f = int(st_sec / hop_sec)
+        en_f = int(en_sec / hop_sec)
+        new_st = _extend(st_f, -1)
+        new_en = _extend(en_f, +1)
+        extended_sec += (st_f - new_st + new_en - en_f) * hop_sec
+        refined.append([min(st_sec, new_st * hop_sec), max(en_sec, new_en * hop_sec)])
+
+    # Standalone female phrases outside every lyric block (e.g. un-transcribed "ooh" runs)
+    min_standalone_windows = int(round(float(frame_cfg["min_standalone_sec"]) / float(frame_cfg["window_sec"])))
+    standalone: List[List[float]] = []
+    f = 0
+    while f + win <= n:
+        if covered[f:f + win].any() or _window_kind(f, f + win) != "female":
+            f += win
+            continue
+        run_st = f
+        while f + win <= n and not covered[f:f + win].any() and _window_kind(f, f + win) == "female":
+            f += win
+        if (f - run_st) // win >= min_standalone_windows:
+            standalone.append([run_st * hop_sec, f * hop_sec])
+
+    merged: List[List[float]] = []
+    for s in sorted(refined + standalone, key=lambda x: x[0]):
+        if merged and s[0] <= merged[-1][1] + hop_sec:
+            merged[-1][1] = max(merged[-1][1], s[1])
+        else:
+            merged.append([s[0], s[1]])
+
+    report = {
+        "extended_sec": round(extended_sec, 2),
+        "standalone_spans_sec": [[round(a, 2), round(b, 2)] for a, b in standalone],
+        "female_frames_total": int(female.sum()),
+    }
+    return merged, report
+
+
+def render_duet_stems(
+    track_id: str,
+    lyrics_blocks: List[Dict[str, Any]],
+    reachy_singer: int = 2,
+    cache_dir: Path = CACHE_DIR,
+) -> Dict[str, Any]:
+    """Pre-renders synchronized duet stems:
+      - {track_id}_reachy_vocals.wav (16kHz stereo PCM_16, Reachy's singer spans only, silence elsewhere;
+        drives Reachy's vocal motion)
+      - {track_id}_reachy_stream.wav (16kHz stereo PCM_16, Reachy's speaker feed: the Rover mix as a quiet
+        bed at reachy_stream.bed_gain_db plus Reachy's singer vocals at reachy_stream.vocal_gain_db)
+      - {track_id}_pi_mix.wav (44.1kHz stereo PCM_16, original mix minus Reachy's vocal spans)
+    Reachy spans come from lyric blocks and are then extended through contiguous female-pitched frames.
+    Applies raised-cosine fades (span_fade_sec) at span boundaries to eliminate clicks.
+    """
+    duet_cfg = load_duet_config()
+    fade_sec = float(duet_cfg["span_fade_sec"])
+    merge_gap_sec = float(duet_cfg["span_merge_gap_sec"])
+    orig_wav = cache_dir / f"{track_id}.wav"
+    vocals_wav = cache_dir / f"{track_id}_vocals.wav"
+    if not orig_wav.exists():
+        raise FileNotFoundError(f"Original WAV not found: {orig_wav}")
+    if not vocals_wav.exists():
+        raise FileNotFoundError(f"Isolated vocals WAV not found: {vocals_wav}")
+
+    audio_stereo, sr = librosa.load(str(orig_wav), sr=44100, mono=False)
+    if audio_stereo.ndim == 1:
+        audio_stereo = np.stack([audio_stereo, audio_stereo], axis=0)
+
+    vocals_stereo, _ = librosa.load(str(vocals_wav), sr=44100, mono=False)
+    if vocals_stereo.ndim == 1:
+        vocals_stereo = np.stack([vocals_stereo, vocals_stereo], axis=0)
+
+    total_samples = min(audio_stereo.shape[1], vocals_stereo.shape[1])
+    audio_stereo = audio_stereo[:, :total_samples]
+    vocals_stereo = vocals_stereo[:, :total_samples]
+
+    mask = np.zeros(total_samples, dtype=np.float32)
+    fade_samples = max(1, int(fade_sec * sr))
+    fade_in_curve = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade_samples, dtype=np.float32)))
+    fade_out_curve = 1.0 - fade_in_curve
+
+    # Merge contiguous or near-contiguous consecutive spans belonging to reachy_singer
+    # (never merging across a lyric block assigned to another singer).
+    raw_spans: List[List[float]] = []
+    last_was_reachy = False
+    for b in lyrics_blocks:
+        if b.get("singer") == reachy_singer:
+            st = max(0.0, float(b["start_sec"]))
+            en = max(st, float(b["end_sec"]))
+            if raw_spans and last_was_reachy and (st - raw_spans[-1][1]) <= merge_gap_sec:
+                raw_spans[-1][1] = max(raw_spans[-1][1], en)
+            else:
+                raw_spans.append([st, en])
+            last_was_reachy = True
+        else:
+            last_was_reachy = False
+
+    lyric_spans = [[s[0], s[1]] for s in raw_spans]
+    vocals_mono_16k = librosa.resample(np.mean(vocals_stereo, axis=0), orig_sr=44100, target_sr=16000)
+    raw_spans, refine_report = refine_reachy_spans_with_frame_f0(
+        raw_spans,
+        lyrics_blocks,
+        reachy_singer,
+        vocals_mono_16k,
+        float(duet_cfg["female_f0_threshold_hz"]),
+        duet_cfg["frame_f0"],
+    )
+    logger.info(
+        "Reachy spans for %s: %d lyric spans -> %d refined spans (+%.2fs extended, standalone=%s)",
+        track_id, len(lyric_spans), len(raw_spans), refine_report["extended_sec"], refine_report["standalone_spans_sec"],
+    )
+
+    def _build_mask(r_in_sec: float, r_out_sec: float) -> np.ndarray:
+        m = np.zeros(total_samples, dtype=np.float32)
+        fi_n = max(1, int(r_in_sec * sr))
+        fo_n = max(1, int(r_out_sec * sr))
+        fi_curve = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fi_n, dtype=np.float32)))
+        fo_curve = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fo_n, dtype=np.float32)))
+        for st_sec, en_sec in raw_spans:
+            st_idx = max(0, min(total_samples, int(st_sec * sr)))
+            en_idx = max(st_idx, min(total_samples, int(en_sec * sr)))
+            if en_idx <= st_idx:
+                continue
+            m[st_idx:en_idx] = 1.0
+            fi_start = max(0, st_idx - fi_n)
+            fi_len = st_idx - fi_start
+            if fi_len > 0:
+                m[fi_start:st_idx] = np.maximum(m[fi_start:st_idx], fi_curve[-fi_len:])
+            fo_end = min(total_samples, en_idx + fo_n)
+            fo_len = fo_end - en_idx
+            if fo_len > 0:
+                m[en_idx:fo_end] = np.maximum(m[en_idx:fo_end], fo_curve[:fo_len])
+        return m
+
+    # Tight vocal isolation mask (30ms edges) for Reachy's VocalReactorRT stem
+    vocal_mask = _build_mask(fade_sec, fade_sec)
+    # Smooth spotlight ramp mask (e.g. 0.45s in / 0.55s out) for natural speaker volume swells
+    ramp_in_sec = float(duet_cfg["span_ramp_in_sec"])
+    ramp_out_sec = float(duet_cfg["span_ramp_out_sec"])
+    spotlight_mask = _build_mask(ramp_in_sec, ramp_out_sec)
+
+    inst_44k = audio_stereo - vocals_stereo
+
+    # 1. Isolated Reachy vocals stem (16kHz stereo) strictly drives VocalReactorRT
+    reachy_vocals_44k = vocals_stereo * vocal_mask[np.newaxis, :]
+    reachy_16k = librosa.resample(reachy_vocals_44k, orig_sr=44100, target_sr=16000)
+    reachy_vocals_path = cache_dir / f"{track_id}_reachy_vocals.wav"
+    sf.write(str(reachy_vocals_path), reachy_16k.T, 16000, subtype="PCM_16")
+
+    # 2. Rover mix (44.1kHz stereo): gently ducks Reachy's vocal while preserving/lifting
+    # instrumental body so the Rover never sounds like its overall volume dropped at the chorus.
+    pi_cfg = duet_cfg["pi_mix"]
+    duck_gain = float(pi_cfg["female_vocal_duck_gain"])
+    inst_boost = float(10.0 ** (float(pi_cfg["chorus_inst_boost_db"]) / 20.0))
+    pi_inst_gain = 1.0 + (inst_boost - 1.0) * spotlight_mask
+    pi_voc_gain = 1.0 - (1.0 - duck_gain) * spotlight_mask
+    pi_mix_44k = np.tanh(
+        (inst_44k * pi_inst_gain[np.newaxis, :] + vocals_stereo * pi_voc_gain[np.newaxis, :]) * 0.95
+    ) / np.tanh(0.95)
+    pi_mix_44k = np.clip(pi_mix_44k, -1.0, 1.0)
+    pi_mix_path = cache_dir / f"{track_id}_pi_mix.wav"
+    sf.write(str(pi_mix_path), pi_mix_44k.T, 44100, subtype="PCM_16")
+
+    # 3. Reachy speaker feed (16kHz stereo): plays the ENTIRE song quietly at bed_gain_db,
+    # then smoothly ramps UP as Reachy's female vocals enter (chorus_bed_gain_db + vocal_gain_db).
+    stream_cfg = duet_cfg["reachy_stream"]
+    bed_gain = float(10.0 ** (float(stream_cfg["bed_gain_db"]) / 20.0))
+    chorus_bed_gain = float(10.0 ** (float(stream_cfg["chorus_bed_gain_db"]) / 20.0))
+    vocal_gain = float(10.0 ** (float(stream_cfg["vocal_gain_db"]) / 20.0))
+
+    reachy_inst_gain = bed_gain + (chorus_bed_gain - bed_gain) * spotlight_mask
+    reachy_voc_gain = bed_gain + (vocal_gain - bed_gain) * spotlight_mask
+    reachy_stream_44k = np.clip(
+        inst_44k * reachy_inst_gain[np.newaxis, :] + vocals_stereo * reachy_voc_gain[np.newaxis, :],
+        -1.0,
+        1.0,
+    )
+    reachy_stream_16k = librosa.resample(reachy_stream_44k, orig_sr=44100, target_sr=16000)
+    reachy_stream_path = cache_dir / f"{track_id}_reachy_stream.wav"
+    sf.write(str(reachy_stream_path), reachy_stream_16k.T, 16000, subtype="PCM_16")
+
+    return {
+        "track_id": track_id,
+        "reachy_singer": reachy_singer,
+        "reachy_spans_count": len(raw_spans),
+        "reachy_spans_sec": [[round(s[0], 2), round(s[1], 2)] for s in raw_spans],
+        "lyric_spans_sec": [[round(s[0], 2), round(s[1], 2)] for s in lyric_spans],
+        "span_refinement": refine_report,
+        "pi_mix_gains": {
+            "female_vocal_duck_gain": duck_gain,
+            "chorus_inst_boost_db": float(pi_cfg["chorus_inst_boost_db"]),
+        },
+        "reachy_stream_gains_db": {
+            "bed": float(stream_cfg["bed_gain_db"]),
+            "chorus_bed": float(stream_cfg["chorus_bed_gain_db"]),
+            "vocal": float(stream_cfg["vocal_gain_db"]),
+        },
+        "ramp_sec": {"in": ramp_in_sec, "out": ramp_out_sec},
+        "pi_mix_wav": str(pi_mix_path),
+        "reachy_vocals_wav": str(reachy_vocals_path),
+        "reachy_stream_wav": str(reachy_stream_path),
+    }
+
+
 def analyze_track_dual_engine(
     wav_path: Path,
     track_id: str,
@@ -668,6 +1100,12 @@ def analyze_track_dual_engine(
         chapter_boundaries=raw_b_times,
         ground_truth_lyrics=gt_lyrics,
     )
+    lyrics_blocks, singers_meta = diarize_male_female_singers(
+        lyrics_blocks,
+        vocals_wav_path,
+        female_f0_threshold_hz=float(load_duet_config()["female_f0_threshold_hz"]),
+    )
+    duet_stems = render_duet_stems(track_id, lyrics_blocks, reachy_singer=int(singers_meta["reachy_singer"]))
     first_vocal_sec = lyrics_blocks[0]["start_sec"] if lyrics_blocks else None
 
     b_times = [0.0]
@@ -744,6 +1182,8 @@ def analyze_track_dual_engine(
         "held_notes": held_notes,
         "mouth_envelope_50hz": mouth_envelope,
         "amplitude_envelope_50hz": amplitude_envelope,
+        "singers_meta": singers_meta,
+        "duet_stems": duet_stems,
         "lyrics": lyrics_blocks,
     }
 

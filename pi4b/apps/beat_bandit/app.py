@@ -13,8 +13,9 @@ import os
 import re
 import threading
 import time
+import urllib.request
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 
 from pi4b.daemon.app_manager import BaseApp, AppMetadata
 from pi4b.apps.beat_bandit.api_client import DaemonApiClient as RobotBackend, dispatch_audio_event
@@ -79,6 +80,7 @@ class BeatBanditApp(BaseApp):
         self.current_state: str = "IDLE"
         self.current_worker: Optional[threading.Thread] = None
         self.error: Optional[str] = None
+        self.duet_active: bool = False
 
     def _load_manifest(self) -> Dict[str, Any]:
         if self.manifest_file.exists():
@@ -351,8 +353,12 @@ class BeatBanditApp(BaseApp):
             # 1. Fetch analysis from Mac Mini
             analysis = self.audio_client.fetch_analysis(url, track_id)
 
-            # 2. Download WAV from Mac Mini
+            # 2. Download WAV and Duet Pi Mix stem from Mac Mini
             wav_path = self.audio_client.download_wav(track_id)
+            try:
+                self.audio_client.download_wav(track_id, stem="pi_mix")
+            except Exception as stem_err:
+                self.logger.debug(f"Optional duet pi_mix download skipped: {stem_err}")
 
             if "title" not in analysis or not analysis["title"]:
                 raise KeyError(f"Audio analysis for '{track_id}' missing required 'title' field.")
@@ -389,11 +395,137 @@ class BeatBanditApp(BaseApp):
             self.error = str(e)
             dispatch_audio_event(kind="incorrect")
 
+    def _get_reachy_duet_base_url(self) -> str:
+        duet_cfg = self.config["duet"]
+        host = str(duet_cfg["reachy_host"])
+        port = int(duet_cfg["reachy_port"])
+        return f"http://{host}:{port}"
+
+    def _check_reachy_duet_armed(self) -> bool:
+        duet_cfg = self.config["duet"]
+        timeout_sec = float(duet_cfg["request_timeout_sec"])
+        url = f"{self._get_reachy_duet_base_url()}/api/duet/status"
+        try:
+            with urllib.request.urlopen(url, timeout=timeout_sec) as resp:
+                if resp.status != 200:
+                    return False
+                data = json.loads(resp.read().decode("utf-8"))
+                return bool(data["duet"]["armed"])
+        except Exception as e:
+            self.logger.debug(f"Reachy Mini duet status check unreachable ({url}): {e}")
+            return False
+
+    def _stage_reachy_duet_track(self, track_id: str, title: str, bpm: float) -> bool:
+        """Sends Reachy Mini everything it needs to pre-plan its whole duet performance at load time:
+        the speaker stream (quiet Rover-mix bed + its vocals), the isolated vocal stem (drives vocal motion),
+        the Essentia beat/downbeat grid, the full-mix 50Hz amplitude envelope, and its singing spans.
+        """
+        duet_cfg = self.config["duet"]
+        timeout_sec = float(duet_cfg["request_timeout_sec"])
+        analysis = self.active_analysis
+        url = f"{self._get_reachy_duet_base_url()}/api/duet/load"
+        payload = json.dumps({
+            "track_id": track_id,
+            "title": title,
+            "audio_url": self.audio_client.get_mac_audio_url(track_id, stem="reachy_stream"),
+            "vocals_url": self.audio_client.get_mac_audio_url(track_id, stem="reachy_vocals"),
+            "bpm": float(bpm),
+            "duration": float(analysis["duration"]),
+            "beat_times": [float(t) for t in analysis["beat_times"]],
+            "downbeats": [float(t) for t in analysis["downbeats"]],
+            "sections": [
+                {
+                    "type": str(s["type"]),
+                    "start_sec": float(s["start_sec"]),
+                    "end_sec": float(s["end_sec"]),
+                    "energy": float(s["energy"]),
+                }
+                for s in analysis["sections"]
+            ],
+            "amplitude_envelope_50hz": [float(v) for v in analysis["amplitude_envelope_50hz"]],
+            "vocal_spans": analysis["duet_stems"]["reachy_spans_sec"],
+        }).encode("utf-8")
+        try:
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=max(timeout_sec, 25.0)) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return bool(data["ok"]) and bool(data["armed"])
+        except Exception as e:
+            self.logger.warning(f"Reachy Mini duet load failed ({url}): {e}")
+            return False
+
+    def _trigger_reachy_duet_start(
+        self,
+        start_sec: float = 0.0,
+        end_sec: Optional[float] = None,
+        delay_sec: float = 0.0,
+    ) -> Tuple[bool, float]:
+        if not self.duet_active:
+            return False, 0.0
+        duet_cfg = self.config["duet"]
+        timeout_sec = float(duet_cfg["request_timeout_sec"])
+        url = f"{self._get_reachy_duet_base_url()}/api/duet/start"
+        payload = json.dumps({
+            "start_sec": float(start_sec),
+            "end_sec": end_sec,
+            "delay_sec": float(delay_sec),
+        }).encode("utf-8")
+        t0 = time.monotonic()
+        try:
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                pass
+            return True, time.monotonic() - t0
+        except Exception as e:
+            self.logger.warning(f"Reachy Mini duet start call failed ({url}): {e}")
+            return False, 0.0
+
+    def _trigger_reachy_duet_stop(self) -> None:
+        if not self.duet_active:
+            return
+        self.duet_active = False
+        duet_cfg = self.config["duet"]
+        timeout_sec = float(duet_cfg["request_timeout_sec"])
+        url = f"{self._get_reachy_duet_base_url()}/api/duet/stop"
+        try:
+            req = urllib.request.Request(url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                pass
+        except Exception as e:
+            self.logger.debug(f"Reachy Mini duet stop notice: {e}")
+
+    def _start_synchronized_audio(self, start_sec: float, end_sec: Optional[float]) -> bool:
+        if not self.duet_active:
+            return self.audio_client.start_playback()
+        # Both robots share a 0.30s countdown from the moment Reachy receives /api/duet/start.
+        # Reachy pre-opens GStreamer during the countdown while Rover already ran pactl during prepare_track.
+        sync_countdown_sec = 0.30
+        latency_sec = float(self.config["duet"]["reachy_audio_latency_sec"])
+        t_send = time.monotonic()
+        ok, rtt = self._trigger_reachy_duet_start(
+            start_sec=start_sec,
+            end_sec=end_sec,
+            delay_sec=sync_countdown_sec,
+        )
+        if ok:
+            target_rover_mono = t_send + (0.5 * rtt) + sync_countdown_sec + latency_sec
+            rem = target_rover_mono - time.monotonic()
+            if rem > 0.002:
+                time.sleep(rem)
+            self.logger.info(
+                "Duet sync launch: rtt=%.1fms countdown=%.0fms latency_adj=%.0fms",
+                rtt * 1000.0,
+                sync_countdown_sec * 1000.0,
+                latency_sec * 1000.0,
+            )
+        return self.audio_client.start_playback()
+
     def _handle_player_loop(self, wav_path: str, st: float, et: Optional[float]) -> None:
         self.audio_client.prepare_track(wav_path, start_sec=st, end_sec=et)
-        self.audio_client.start_playback()
+        self._start_synchronized_audio(start_sec=st, end_sec=et)
 
     def _handle_player_finish(self) -> None:
+        self._trigger_reachy_duet_stop()
         self.player = None
         self.current_state = "IDLE"
         self.audio_client.stop_playback()
@@ -430,6 +562,35 @@ class BeatBanditApp(BaseApp):
             choreo["probabilities"] = load_choreography_probabilities()
 
         wav_path = self.active_track["wav_path"]
+        self.duet_active = False
+
+        # If Reachy Mini is online and ARMED in WAITING FOR DUET state, stage Reachy vocal stem and load pi_mix.wav on Rover
+        has_duet_singer = any(
+            (b.get("singer") == 2 or b.get("target_robot") == "reachy_mini")
+            for b in (self.active_analysis.get("lyrics") or [])
+            if isinstance(b, dict)
+        )
+        if has_duet_singer and self._check_reachy_duet_armed():
+            try:
+                pi_mix_path = self.audio_client.download_wav(track_id, stem="pi_mix")
+                bpm_val = float(self.active_track["bpm"]) if "bpm" in self.active_track else float(choreo["tempo"])
+                staged = self._stage_reachy_duet_track(
+                    track_id=track_id,
+                    title=str(self.active_track["title"]),
+                    bpm=bpm_val,
+                )
+                if staged and os.path.exists(pi_mix_path):
+                    wav_path = pi_mix_path
+                    self.duet_active = True
+                    self.logger.info(
+                        "🎤 Duet Mode ACTIVE with Reachy Mini for '%s' (%s): playing %s on Rover, female vocals on Reachy Mini.",
+                        self.active_track["title"],
+                        track_id,
+                        wav_path,
+                    )
+            except Exception as duet_err:
+                self.logger.warning(f"Duet staging fallback to solo Rover playback: {duet_err}")
+                self.duet_active = False
 
         # Validate canonical audio configuration keys per fail-fast schema rules
         audio_engine = self.config["audio_engine"]
@@ -447,7 +608,7 @@ class BeatBanditApp(BaseApp):
             start_sec=start_sec,
             end_sec=end_sec,
             loop=loop,
-            on_start_audio_callback=lambda: self.audio_client.start_playback(),
+            on_start_audio_callback=lambda: self._start_synchronized_audio(start_sec=start_sec, end_sec=end_sec),
             on_loop_callback=lambda st, et: self._handle_player_loop(wav_path, st, et),
             on_finish_callback=self._handle_player_finish,
             get_audio_time_fn=self.audio_client.get_audio_playback_time,
@@ -457,6 +618,7 @@ class BeatBanditApp(BaseApp):
         self.player.start()
 
     def stop_dance(self, release_control: bool = False) -> None:
+        self._trigger_reachy_duet_stop()
         if self.player:
             self.player.stop()
             self.player = None
