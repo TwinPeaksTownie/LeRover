@@ -1,37 +1,21 @@
 <!-- VIEW C: Dedicated Servo Studio Panel -->
-<div id="appsViewStudio" class="subview-studio">
+<div id="appsViewStudio" class="subview-studio" style="display: none;">
     <div class="subview-header-bar">
         <button id="studioBackBtn" class="btn-action btn-back btn-back-action">
             ◀ BACK
         </button>
         <div class="studio-header-title">
-            🔧 SERVO CALIBRATION STUDIO
+            🔧 SERVO STUDIO (SINGLE SERVO)
         </div>
+        <button id="studioAllTorqueOffBtn" class="btn-action" style="border-color: #ff3344; color: #ff3344; padding: 8px 14px; font-size: 13px;">
+            ALL TORQUE OFF
+        </button>
     </div>
 
-    <div class="studio-body">
-        <button id="studioBtn" class="btn-action btn-studio-action">
-            <span id="studioBtnIcon" class="studio-btn-icon">🔧</span><br>
-            <span id="studioBtnText">START SERVO STUDIO</span><br>
-            <span id="studioBtnSub" class="studio-btn-sub">(CALIBRATION ON PORT 8086)</span>
-        </button>
+    <div id="studioStatusBar" style="padding: 6px 12px; font-family: monospace; font-size: 12px; color: #00e5ff; background: #10141c; border-bottom: 1px solid #253042;">
+        CALIBRATION READY: Cut torque, hold joint at middle -> MIDPOINT, then SET MIN and SET MAX (saves follower.json), then FLASH (single-servo EEPROM).
+    </div>
 
-        <div class="studio-card">
-            <div class="studio-card-hdr">
-                <span class="studio-card-title">STUDIO WEB SERVICE:</span>
-                <span id="studioBadge" class="studio-status-badge">STOPPED</span>
-            </div>
-            <div class="studio-url-row">
-                <div class="studio-url-code">
-                    URL: <a id="studioUrlLink" href="#" target="_blank" class="studio-url-link"></a> (Port 8086)
-                </div>
-                <a id="studioOpenBtn" href="#" target="_blank" class="btn-action btn-studio-open">
-                    ↗ OPEN
-                </a>
-            </div>
-            <div class="studio-note">
-                * Provides isolated single-servo testing, torque toggles, and EEPROM calibration registers without conflicting with teleop loops.
-            </div>
-        </div>
+    <div id="studioServosGrid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 10px; overflow-y: auto; flex: 1;">
     </div>
 </div>

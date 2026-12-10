@@ -1,18 +1,28 @@
 {
   "name": "sequence_attack",
   "title": "4-Click Piranha Plant Attack Choreography",
-  "description": "Lunge forward with 1m rover burst, pedestal right (+90°), blargg sound & return to center (0°), move to ready while sweeping left (-90°), roar posture, jaw open + T-Rex roar audio + pedestal center & Motor 1 sweep, settle, and return to pose 1.",
+  "description": "Mario Kart 4.25s countdown lockout, then 100% speed forward bolt with lunge, pedestal right (+90°), blargg sound & return to center (0°), move to ready while sweeping left (-90°), roar posture, jaw open + T-Rex roar audio + pedestal center & Motor 1 sweep, settle, and return to pose 1.",
   "mode": "demo",
+  "pre_trigger_audio": {
+    "kind": "mario_kart_start",
+    "wav_path": "mario_kart_start.wav",
+    "lockout_sec": 4.25,
+    "stop_previous": true,
+    "pose": "tuck",
+    "pose_duration": 1.2
+  },
   "steps": [
     {
       "step_name": "1_lunge_and_rover_drive",
-      "description": "Lunge forward while driving rover forward in short quick burst (~1 meter)",
+      "description": "Lunge forward while bolting rover forward at 100% speed",
       "preset": "lunge",
       "arm_duration": 0.8,
       "rover": {
-        "throttle": 0.85,
+        "throttle": 1.0,
         "steering": 0.0,
-        "duration_sec": 1.0
+        "duration_sec": 1.0,
+        "speed_pct": 100,
+        "accel_rate_us_per_sec": 2000.0
       },
       "audio": null
     },

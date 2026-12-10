@@ -292,13 +292,129 @@ class FeetechController:
 
     def _make_bus(self):
         port_handler = PortHandler(self.servo_serial_port)
-        packet_handler = PacketHandler(1)
+        packet_handler = PacketHandler(0)
         if not port_handler.openPort():
             raise RuntimeError(f"Failed to open servo serial port: {self.servo_serial_port}")
         if not port_handler.setBaudRate(self.servo_baudrate):
             port_handler.closePort()
             raise RuntimeError(f"Failed to set baudrate {self.servo_baudrate}")
         return port_handler, packet_handler
+
+    def _read_eeprom_cal_locked(self, sid: int) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+        """Reads range_min, range_max, and homing_offset from a servo's EEPROM."""
+        d_min, res1, _ = self.packet_handler.readTxRx(self.port_handler, sid, 9, 2)
+        d_max, res2, _ = self.packet_handler.readTxRx(self.port_handler, sid, 11, 2)
+        d_hom, res3, _ = self.packet_handler.readTxRx(self.port_handler, sid, 31, 2)
+        cur_min = (d_min[0] | (d_min[1] << 8)) if (res1 == 0 and len(d_min) >= 2) else None
+        cur_max = (d_max[0] | (d_max[1] << 8)) if (res2 == 0 and len(d_max) >= 2) else None
+        cur_hom = self._decode_sign_magnitude(d_hom[0] | (d_hom[1] << 8), 11) if (res3 == 0 and len(d_hom) >= 2) else None
+        return cur_min, cur_max, cur_hom
+
+    def _audit_arm_calibration_on_boot(self) -> None:
+        """Logs any EEPROM vs follower.json drift on boot without writing EEPROM; sets RAM torque limit."""
+        if not self.port_handler or not self.packet_handler:
+            return
+        with self._lock:
+            for sid in range(1, 7):
+                name = self.motor_id_to_name[sid]
+                cfg = self.follower_config[name]
+                target_min = int(cfg["range_min"])
+                target_max = int(cfg["range_max"])
+                target_hom = int(cfg["homing_offset"])
+
+                cur_min, cur_max, cur_hom = self._read_eeprom_cal_locked(sid)
+                if cur_min != target_min or cur_max != target_max or cur_hom != target_hom:
+                    logger.warning(
+                        "EEPROM drift on servo %d (%s): eeprom=(%s..%s, hom=%s) != config=(%d..%d, hom=%d); skipping auto-flash on boot",
+                        sid, name, cur_min, cur_max, cur_hom, target_min, target_max, target_hom,
+                    )
+
+                t_cfg = self.follower_config["torque_defaults"]["gripper" if sid == 6 else "arm_1_to_5"]
+                tgt_tlim = int(t_cfg["torque_limit"])
+                res_tlim, _ = self.packet_handler.writeTxRx(
+                    self.port_handler, sid, 48, 2, [tgt_tlim & 0xFF, (tgt_tlim >> 8) & 0xFF]
+                )
+                if res_tlim != 0:
+                    time.sleep(0.002)
+                    self.packet_handler.writeTxRx(
+                        self.port_handler, sid, 48, 2, [tgt_tlim & 0xFF, (tgt_tlim >> 8) & 0xFF]
+                    )
+
+    def _flash_single_servo_eeprom_locked(self, sid: int) -> Dict[str, Any]:
+        """Flashes follower.json limits, homing_offset, and torque defaults into one servo's EEPROM and verifies readback."""
+        if sid not in range(1, 7) or sid not in self.motor_id_to_name:
+            raise ValueError(f"Invalid arm servo id: {sid}")
+        name = self.motor_id_to_name[sid]
+        cfg = self.follower_config[name]
+        target_min = int(cfg["range_min"])
+        target_max = int(cfg["range_max"])
+        target_hom = int(cfg["homing_offset"])
+        target_hom_enc = self._encode_sign_magnitude(target_hom, 11)
+
+        t_cfg = self.follower_config["torque_defaults"]["gripper" if sid == 6 else "arm_1_to_5"]
+        tgt_mtq = int(t_cfg["max_torque_limit"])
+        tgt_tlim = int(t_cfg["torque_limit"])
+        tgt_p = int(t_cfg["p_coeff"])
+        tgt_d = int(t_cfg["d_coeff"])
+        tgt_i = int(t_cfg["i_coeff"])
+        tgt_cur = int(t_cfg["protection_current"])
+
+        self.packet_handler.write1ByteTxRx(self.port_handler, sid, 40, 0)
+        self.servos[sid]["torque"] = False
+        self._torque_asserted = False
+        time.sleep(0.015)
+
+        self.packet_handler.write1ByteTxRx(self.port_handler, sid, 55, 0)
+        time.sleep(0.015)
+
+        self.packet_handler.writeTxRx(self.port_handler, sid, 9, 2, [target_min & 0xFF, (target_min >> 8) & 0xFF])
+        time.sleep(0.025)
+        self.packet_handler.writeTxRx(self.port_handler, sid, 11, 2, [target_max & 0xFF, (target_max >> 8) & 0xFF])
+        time.sleep(0.025)
+        self.packet_handler.writeTxRx(self.port_handler, sid, 31, 2, [target_hom_enc & 0xFF, (target_hom_enc >> 8) & 0xFF])
+        time.sleep(0.025)
+        self.packet_handler.writeTxRx(self.port_handler, sid, 16, 2, [tgt_mtq & 0xFF, (tgt_mtq >> 8) & 0xFF])
+        time.sleep(0.025)
+        self.packet_handler.writeTxRx(self.port_handler, sid, 21, 3, [tgt_p & 0xFF, tgt_d & 0xFF, tgt_i & 0xFF])
+        time.sleep(0.025)
+        self.packet_handler.writeTxRx(self.port_handler, sid, 28, 2, [tgt_cur & 0xFF, (tgt_cur >> 8) & 0xFF])
+        time.sleep(0.025)
+
+        self.packet_handler.write1ByteTxRx(self.port_handler, sid, 55, 1)
+        time.sleep(0.05)
+
+        self.packet_handler.writeTxRx(self.port_handler, sid, 48, 2, [tgt_tlim & 0xFF, (tgt_tlim >> 8) & 0xFF])
+        time.sleep(0.01)
+
+        cur_min, cur_max, cur_hom = None, None, None
+        for _ in range(5):
+            cur_min, cur_max, cur_hom = self._read_eeprom_cal_locked(sid)
+            if cur_min is not None and cur_max is not None and cur_hom is not None:
+                break
+            time.sleep(0.025)
+
+        if cur_min != target_min or cur_max != target_max or cur_hom != target_hom:
+            raise RuntimeError(
+                f"EEPROM verification failed for servo {sid} ({name}): readback=({cur_min}..{cur_max}, hom={cur_hom}) != target=({target_min}..{target_max}, hom={target_hom})"
+            )
+
+        logger.info(
+            "Flashed EEPROM for servo %d (%s): min=%d max=%d hom=%d max_trq=%d P=%d prot_cur=%d",
+            sid, name, cur_min, cur_max, cur_hom, tgt_mtq, tgt_p, tgt_cur,
+        )
+        return {
+            "range_min": cur_min,
+            "range_max": cur_max,
+            "homing_offset": cur_hom,
+        }
+
+    def _sync_arm_calibration_to_eeprom(self) -> None:
+        """Explicitly flashes all arm servos 1-6 EEPROM limits and homing_offset to match config/follower.json."""
+        if not self.port_handler or not self.packet_handler:
+            return
+        with self._lock:
+            for sid in range(1, 7):
+                self._flash_single_servo_eeprom_locked(sid)
 
     def _loop(self) -> None:
         if not SCSERVO_AVAILABLE:
@@ -310,6 +426,7 @@ class FeetechController:
                 try:
                     self.port_handler, self.packet_handler = self._make_bus()
                     self.servo_hardware_active = True
+                    self._audit_arm_calibration_on_boot()
                     logger.info("Servo bus connected on %s at %d baud", self.servo_serial_port, self.servo_baudrate)
                 except Exception as e:
                     logger.warning("Failed to connect servo bus: %s", e)
@@ -351,7 +468,8 @@ class FeetechController:
                             if sid_name in self.follower_config:
                                 rmin = self.follower_config[sid_name]["range_min"]
                                 rmax = self.follower_config[sid_name]["range_max"]
-                                norm_val = round(max(0.0, min(100.0, (raw_ticks - rmin) / float(rmax - rmin) * 100.0)), 2)
+                                span = float(rmax - rmin)
+                                norm_val = round(max(0.0, min(100.0, (raw_ticks - rmin) / span * 100.0)), 2) if abs(span) > 1e-6 else 0.0
 
                         if sid == 8:
                             rmin = self.follower_config["gantry_8"]["range_min"]
@@ -379,7 +497,8 @@ class FeetechController:
                             if sid_name in self.follower_config:
                                 rmin = self.follower_config[sid_name]["range_min"]
                                 rmax = self.follower_config[sid_name]["range_max"]
-                                norm_val = round(max(0.0, min(100.0, (raw_ticks - rmin) / float(rmax - rmin) * 100.0)), 2)
+                                span = float(rmax - rmin)
+                                norm_val = round(max(0.0, min(100.0, (raw_ticks - rmin) / span * 100.0)), 2) if abs(span) > 1e-6 else 0.0
 
                         if sid == 8:
                             rmin = self.follower_config["gantry_8"]["range_min"]
@@ -529,6 +648,73 @@ class FeetechController:
                 return (res == 0)
             except Exception as e:
                 logger.warning("Error in set_multi_servo_targets: %s", e)
+                return False
+
+    def set_multi_servo_raw_targets(
+        self,
+        raw_targets: Dict[Any, int],
+        duration: Optional[float] = None,
+        acc: Optional[int] = None,
+        speed: Optional[int] = None,
+    ) -> bool:
+        """Atomically commands servos using raw 12-bit ticks (0..4095), bypassing calibration range clamps."""
+        if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
+            return False
+
+        with self._lock:
+            self._last_servo_cmd_time = time.monotonic()
+            self._motion_duration = float(duration) if duration and duration > 0.05 else self.min_step_duration_sec
+            try:
+                needs_torque = (not self._torque_asserted) or any(
+                    not self.servos[int(sid_k)]["torque"]
+                    for sid_k in raw_targets.keys()
+                    if int(sid_k) != 8 and int(sid_k) in self.servos
+                )
+                if needs_torque:
+                    torque_sync = GroupSyncWrite(self.port_handler, self.packet_handler, 40, 1)
+                    for sid_k in raw_targets.keys():
+                        sid = int(sid_k)
+                        if sid == 8 or sid not in self.servos:
+                            continue
+                        torque_sync.addParam(sid, [1])
+                        self.servos[sid]["torque"] = True
+                    torque_sync.txPacket()
+                    self._torque_asserted = True
+                    time.sleep(0.002)
+
+                sync_write = GroupSyncWrite(self.port_handler, self.packet_handler, 41, 7)
+                acc_val = int(acc) if acc is not None else self.default_acc
+                acc_val = max(0, min(254, acc_val))
+
+                for sid_k, raw_val in raw_targets.items():
+                    sid = int(sid_k)
+                    if sid == 8 or sid not in self.servos:
+                        continue
+                    raw_tgt = max(0, min(4095, int(round(float(raw_val)))))
+
+                    cur_raw = self.servos[sid]["raw"]
+                    if duration is not None and duration > 0.05 and cur_raw is not None:
+                        delta = abs(raw_tgt - cur_raw)
+                        s_val = max(self.min_coordinated_speed, min(self.max_coordinated_speed, int(delta / float(duration))))
+                    elif speed is not None:
+                        s_val = max(50, min(self.max_coordinated_speed, int(speed)))
+                    else:
+                        s_val = self.default_speed
+
+                    param_data = [
+                        acc_val & 0xFF,
+                        raw_tgt & 0xFF, (raw_tgt >> 8) & 0xFF,
+                        0, 0,
+                        s_val & 0xFF, (s_val >> 8) & 0xFF,
+                    ]
+                    sync_write.addParam(sid, param_data)
+                    self.servos[sid]["raw"] = raw_tgt
+                    self.servos[sid]["pos"] = raw_tgt
+
+                res = sync_write.txPacket()
+                return (res == 0)
+            except Exception as e:
+                logger.warning("Error in set_multi_servo_raw_targets: %s", e)
                 return False
 
     def set_servo_target(self, sid: int, norm_target: float, speed: Optional[int] = None) -> bool:
@@ -764,9 +950,11 @@ class FeetechController:
 
             self._last_servo_cmd_time = time.monotonic()
             self._motion_duration = self.min_step_duration_sec
-            res = self.packet_handler.write1ByteTxOnly(self.port_handler, sid, 40, 1 if enable else 0)
+            res, err = self.packet_handler.write1ByteTxRx(self.port_handler, sid, 40, 1 if enable else 0)
             if res != 0:
-                logger.warning("Error setting servo %d torque to %s (comm code %d)", sid, enable, res)
+                res, err = self.packet_handler.write1ByteTxRx(self.port_handler, sid, 40, 1 if enable else 0)
+            if res != 0 or err != 0:
+                logger.warning("Error setting servo %d torque to %s (comm=%d err=%d)", sid, enable, res, err)
                 return False
             self.servos[sid]["torque"] = enable
             if not enable and sid != 8:
@@ -785,6 +973,70 @@ class FeetechController:
 
     def set_aux_torque(self, sid: int, enable: bool) -> bool:
         return self.set_servo_torque(int(sid), bool(enable))
+
+    @staticmethod
+    def _decode_sign_magnitude(raw_val: int, sign_bit_index: int) -> int:
+        mag = raw_val & ((1 << sign_bit_index) - 1)
+        return -mag if (raw_val & (1 << sign_bit_index)) else mag
+
+    @staticmethod
+    def _encode_sign_magnitude(val: int, sign_bit_index: int) -> int:
+        max_mag = (1 << sign_bit_index) - 1
+        mag = abs(int(val))
+        if mag > max_mag:
+            raise ValueError(f"Magnitude {mag} exceeds {max_mag}")
+        return ((1 if val < 0 else 0) << sign_bit_index) | mag
+
+    def read_arm_eeprom_calibration(self) -> Dict[str, Any]:
+        """Reads Min_Position_Limit (9), Max_Position_Limit (11), and Homing_Offset (31) for arm servos 1-6."""
+        if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
+            raise RuntimeError("Servo bus is not connected")
+        results: Dict[str, Any] = {}
+        with self._lock:
+            for sid in range(1, 7):
+                name = self.motor_id_to_name[sid]
+                cfg = self.follower_config[name]
+                d_min, res1, _ = self.packet_handler.readTxRx(self.port_handler, sid, 9, 2)
+                d_max, res2, _ = self.packet_handler.readTxRx(self.port_handler, sid, 11, 2)
+                d_hom, res3, _ = self.packet_handler.readTxRx(self.port_handler, sid, 31, 2)
+                d_trq, res4, _ = self.packet_handler.readTxRx(self.port_handler, sid, 40, 1)
+                d_pos, res5, _ = self.packet_handler.readTxRx(self.port_handler, sid, 56, 2)
+                d_mtq, res6, _ = self.packet_handler.readTxRx(self.port_handler, sid, 16, 2)
+                d_pid, res7, _ = self.packet_handler.readTxRx(self.port_handler, sid, 21, 3)
+                d_cur, res8, _ = self.packet_handler.readTxRx(self.port_handler, sid, 28, 2)
+                d_ovl, res9, _ = self.packet_handler.readTxRx(self.port_handler, sid, 36, 1)
+                d_tlim, res10, _ = self.packet_handler.readTxRx(self.port_handler, sid, 48, 2)
+                min_raw = (d_min[0] | (d_min[1] << 8)) if (res1 == 0 and len(d_min) >= 2) else None
+                max_raw = (d_max[0] | (d_max[1] << 8)) if (res2 == 0 and len(d_max) >= 2) else None
+                hom_raw = (d_hom[0] | (d_hom[1] << 8)) if (res3 == 0 and len(d_hom) >= 2) else None
+                pos_raw = (d_pos[0] | (d_pos[1] << 8)) if (res5 == 0 and len(d_pos) >= 2) else None
+                mtq_raw = (d_mtq[0] | (d_mtq[1] << 8)) if (res6 == 0 and len(d_mtq) >= 2) else None
+                cur_raw = (d_cur[0] | (d_cur[1] << 8)) if (res8 == 0 and len(d_cur) >= 2) else None
+                tlim_raw = (d_tlim[0] | (d_tlim[1] << 8)) if (res10 == 0 and len(d_tlim) >= 2) else None
+                results[name] = {
+                    "id": sid,
+                    "eeprom": {
+                        "range_min": min_raw,
+                        "range_max": max_raw,
+                        "homing_offset": self._decode_sign_magnitude(hom_raw, 11) if hom_raw is not None else None,
+                        "homing_raw_bytes": list(d_hom[:2]) if (res3 == 0 and len(d_hom) >= 2) else None,
+                        "torque_enable": d_trq[0] if (res4 == 0 and len(d_trq) >= 1) else None,
+                        "present_pos": pos_raw,
+                        "max_torque_limit": mtq_raw,
+                        "torque_limit": tlim_raw,
+                        "p_coeff": d_pid[0] if (res7 == 0 and len(d_pid) >= 3) else None,
+                        "d_coeff": d_pid[1] if (res7 == 0 and len(d_pid) >= 3) else None,
+                        "i_coeff": d_pid[2] if (res7 == 0 and len(d_pid) >= 3) else None,
+                        "protection_current": cur_raw,
+                        "overload_torque": d_ovl[0] if (res9 == 0 and len(d_ovl) >= 1) else None,
+                    },
+                    "config": {
+                        "range_min": int(cfg["range_min"]),
+                        "range_max": int(cfg["range_max"]),
+                        "homing_offset": int(cfg["homing_offset"]),
+                    },
+                }
+        return results
 
     def interpolate_arm_norm(self, target_rom: Dict[Any, float], duration: float = 0.6, steps: int = 25) -> bool:
         name_to_id = {v: k for k, v in self.motor_id_to_name.items()}
@@ -806,6 +1058,157 @@ class FeetechController:
                     return None
                 pose[name] = round(float(norm), 2)
             return {"normalized": pose}
+
+    def get_calibration_snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            out: Dict[str, Any] = {}
+            for sid in range(1, 7):
+                name = self.motor_id_to_name.get(sid)
+                if not name or name not in self.follower_config:
+                    continue
+                cfg = self.follower_config[name]
+                out[str(sid)] = {
+                    "id": sid,
+                    "name": name,
+                    "range_min": int(cfg["range_min"]),
+                    "range_max": int(cfg["range_max"]),
+                    "homing_offset": int(cfg["homing_offset"]),
+                    "drive_mode": int(cfg.get("drive_mode", 0)),
+                }
+            return out
+
+    def _read_present_position_locked(self, sid: int, retries: int = 5) -> int:
+        last_res = -1
+        for _ in range(retries):
+            data, res, _ = self.packet_handler.readTxRx(self.port_handler, sid, 56, 2)
+            last_res = res
+            if res == 0 and len(data) >= 2:
+                return int(data[0] | (data[1] << 8))
+            time.sleep(0.025)
+        raise RuntimeError(f"Failed to read Present_Position from servo {sid} (res={last_res})")
+
+    def calibrate_servo_home(self, sid: int) -> Dict[str, Any]:
+        """LeRobot-compatible half-turn homing: unlocks EEPROM, clears limits/offset, centers current pose at 2048."""
+        if sid not in range(1, 7) or sid not in self.motor_id_to_name:
+            raise ValueError(f"Invalid arm servo id: {sid}")
+        if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
+            raise RuntimeError("Servo bus offline")
+
+        name = self.motor_id_to_name[sid]
+        with self._lock:
+            # 1. Disable torque and unlock EEPROM, clear Homing_Offset=0 and full limits 0..4095
+            self.packet_handler.write1ByteTxRx(self.port_handler, sid, 40, 0)
+            self.servos[sid]["torque"] = False
+            self._torque_asserted = False
+            time.sleep(0.015)
+            self.packet_handler.write1ByteTxRx(self.port_handler, sid, 55, 0)
+            time.sleep(0.015)
+            self.packet_handler.writeTxRx(self.port_handler, sid, 9, 2, [0, 0])
+            time.sleep(0.025)
+            self.packet_handler.writeTxRx(self.port_handler, sid, 11, 2, [4095 & 0xFF, (4095 >> 8) & 0xFF])
+            time.sleep(0.025)
+            self.packet_handler.writeTxRx(self.port_handler, sid, 31, 2, [0, 0])
+            time.sleep(0.025)
+            self.packet_handler.write1ByteTxRx(self.port_handler, sid, 55, 1)
+            time.sleep(0.05)
+
+            # 2. Read true un-offset physical encoder position and compute STS3215 homing offset
+            raw_unoffset = self._read_present_position_locked(sid)
+            homing_offset = max(-2047, min(2047, int(raw_unoffset - 2048)))
+            hom_enc = self._encode_sign_magnitude(homing_offset, 11)
+
+            # 3. Write new homing_offset to EEPROM while keeping limits open (0..4095) for min/max sweep
+            self.packet_handler.write1ByteTxRx(self.port_handler, sid, 55, 0)
+            time.sleep(0.015)
+            self.packet_handler.writeTxRx(self.port_handler, sid, 31, 2, [hom_enc & 0xFF, (hom_enc >> 8) & 0xFF])
+            time.sleep(0.025)
+            self.packet_handler.write1ByteTxRx(self.port_handler, sid, 55, 1)
+            time.sleep(0.05)
+
+            readback = self._read_present_position_locked(sid)
+            self.follower_config[name]["homing_offset"] = homing_offset
+            self.follower_config[name]["range_min"] = 0
+            self.follower_config[name]["range_max"] = 4095
+            self.servos[sid]["raw"] = readback
+            self.servos[sid]["pos"] = readback
+            self.servos[sid]["normalized"] = round((readback / 4095.0) * 100.0, 2)
+            snapshot = copy.deepcopy(self.follower_config)
+
+        self._save_json_atomic(self.follower_cfg_path, snapshot)
+        logger.info(
+            "Calibrated MIDPOINT for servo %d (%s): raw_unoffset=%d -> homing_offset=%d, readback=%d",
+            sid, name, raw_unoffset, homing_offset, readback,
+        )
+        return {
+            "status": "ok",
+            "servo_id": sid,
+            "name": name,
+            "raw_unoffset": raw_unoffset,
+            "homing_offset": homing_offset,
+            "readback": readback,
+            "range_min": 0,
+            "range_max": 4095,
+        }
+
+    def calibrate_servo_limit(self, sid: int, which: str) -> Dict[str, Any]:
+        """Captures live centered Present_Position as range_min or range_max in follower.json."""
+        if sid not in range(1, 7) or sid not in self.motor_id_to_name:
+            raise ValueError(f"Invalid arm servo id: {sid}")
+        if which not in ("min", "max"):
+            raise ValueError("which must be 'min' or 'max'")
+        if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
+            raise RuntimeError("Servo bus offline")
+
+        name = self.motor_id_to_name[sid]
+        with self._lock:
+            raw_now = self._read_present_position_locked(sid)
+            key = "range_min" if which == "min" else "range_max"
+            self.follower_config[name][key] = int(raw_now)
+            rmin = int(self.follower_config[name]["range_min"])
+            rmax = int(self.follower_config[name]["range_max"])
+            snapshot = copy.deepcopy(self.follower_config)
+
+        self._save_json_atomic(self.follower_cfg_path, snapshot)
+        logger.info("Captured %s for servo %d (%s): raw=%d (range=%d..%d)", key, sid, name, raw_now, rmin, rmax)
+        return {
+            "status": "ok",
+            "servo_id": sid,
+            "name": name,
+            "captured": key,
+            "raw": raw_now,
+            "range_min": rmin,
+            "range_max": rmax,
+        }
+
+    def commit_servo_calibration(self, sid: Optional[int] = None) -> Dict[str, Any]:
+        """Validates range_min < range_max, saves follower.json, and flashes EEPROM for only the requested servo(s)."""
+        if not self.servo_hardware_active or not self.port_handler or not self.packet_handler:
+            raise RuntimeError("Servo bus offline")
+
+        check_ids = [sid] if sid is not None else list(range(1, 7))
+        with self._lock:
+            for s in check_ids:
+                if s not in range(1, 7) or s not in self.motor_id_to_name:
+                    raise ValueError(f"Invalid arm servo id: {s}")
+                name = self.motor_id_to_name[s]
+                rmin = int(self.follower_config[name]["range_min"])
+                rmax = int(self.follower_config[name]["range_max"])
+                if rmin > rmax:
+                    rmin, rmax = rmax, rmin
+                    self.follower_config[name]["range_min"] = rmin
+                    self.follower_config[name]["range_max"] = rmax
+                if rmin == rmax or rmin < 0 or rmax > 4095:
+                    raise ValueError(f"Invalid range for servo {s} ({name}): {rmin}..{rmax}")
+            snapshot = copy.deepcopy(self.follower_config)
+
+        self._save_json_atomic(self.follower_cfg_path, snapshot)
+        with self._lock:
+            for s in check_ids:
+                self._flash_single_servo_eeprom_locked(s)
+        return {
+            "status": "ok",
+            "calibration": self.get_calibration_snapshot(),
+        }
 
     def dispatch_dance_frame(
         self,

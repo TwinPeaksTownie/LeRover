@@ -1,0 +1,428 @@
+{
+  "default_stance": "sit",
+  "presets_file": "../pi4b/apps/preset_app/presets/presets_scene.json",
+  "spine_coupling": {
+    "elbow_ratio": 1.15,
+    "neck_pitch_compensation_ratio": 0.25
+  },
+  "stances": {
+    "tuck": {
+      "label": "Low Tuck",
+      "default_duration_sec": 1.2,
+      "arm": {
+        "1": 49.94,
+        "2": 0.0,
+        "3": 99.63,
+        "4": 56.35,
+        "5": 49.9,
+        "6": 3.25
+      },
+      "breathing_scale": {
+        "base_yaw": 0.0,
+        "wrist_roll": 0.35,
+        "jaw": 0.6,
+        "spine": 0.0
+      }
+    },
+    "sit": {
+      "label": "Sit Low",
+      "default_duration_sec": 1.2,
+      "arm": {
+        "1": 50.0,
+        "2": 4.0,
+        "3": 69.0,
+        "4": 70.0,
+        "5": 50.0,
+        "6": 0.0
+      },
+      "breathing_scale": {
+        "base_yaw": 0.5,
+        "wrist_roll": 0.75,
+        "jaw": 0.85,
+        "spine": 0.45
+      }
+    },
+    "squat": {
+      "label": "Mid Squat",
+      "default_duration_sec": 1.2,
+      "arm": {
+        "1": 50.0,
+        "2": 15.0,
+        "3": 58.0,
+        "4": 70.0,
+        "5": 50.0,
+        "6": 1.0
+      },
+      "breathing_scale": {
+        "base_yaw": 0.8,
+        "wrist_roll": 0.9,
+        "jaw": 1.0,
+        "spine": 0.8
+      }
+    },
+    "stand": {
+      "label": "Stand Ready",
+      "default_duration_sec": 1.2,
+      "arm": {
+        "1": 50.0,
+        "2": 26.0,
+        "3": 46.0,
+        "4": 70.0,
+        "5": 50.0,
+        "6": 1.0
+      },
+      "breathing_scale": {
+        "base_yaw": 1.0,
+        "wrist_roll": 1.0,
+        "jaw": 1.0,
+        "spine": 1.0
+      }
+    },
+    "tiptoe": {
+      "label": "Eager Tiptoe",
+      "default_duration_sec": 1.3,
+      "arm": {
+        "1": 50.0,
+        "2": 43.0,
+        "3": 19.0,
+        "4": 70.0,
+        "5": 50.0,
+        "6": 1.0
+      },
+      "breathing_scale": {
+        "base_yaw": 0.85,
+        "wrist_roll": 1.0,
+        "jaw": 1.0,
+        "spine": 0.7
+      }
+    },
+    "arch": {
+      "label": "Dramatic Arch",
+      "default_duration_sec": 1.4,
+      "arm": {
+        "1": 50.0,
+        "2": 10.0,
+        "3": 20.0,
+        "4": 50.0,
+        "5": 50.0,
+        "6": 15.0
+      },
+      "breathing_scale": {
+        "base_yaw": 0.4,
+        "wrist_roll": 0.5,
+        "jaw": 0.8,
+        "spine": 0.3
+      }
+    },
+    "balloon_ready": {
+      "label": "Balloon Ready",
+      "default_duration_sec": 1.0,
+      "arm": {
+        "1": 50.0,
+        "2": 4.0,
+        "3": 69.0,
+        "4": 58.0,
+        "5": 49.0,
+        "6": 0.0
+      },
+      "breathing_scale": {
+        "base_yaw": 0.15,
+        "wrist_roll": 0.2,
+        "jaw": 0.2,
+        "spine": 0.1
+      }
+    },
+    "balloon_strike": {
+      "label": "Balloon Strike Target",
+      "default_duration_sec": 0.35,
+      "arm": {
+        "1": 50.0,
+        "2": 36.0,
+        "3": 26.0,
+        "4": 48.0,
+        "5": 49.0,
+        "6": 0.0
+      },
+      "breathing_scale": {
+        "base_yaw": 0.0,
+        "wrist_roll": 0.0,
+        "jaw": 0.0,
+        "spine": 0.0
+      }
+    }
+  },
+  "aux_limits": {
+    "pedestal_7": {
+      "servo_id": 7,
+      "min_pct": 0.0,
+      "max_pct": 100.0,
+      "default_pct": 50.0,
+      "default_duration_sec": 0.8
+    },
+    "gantry_8": {
+      "servo_id": 8,
+      "min_pct": 0.0,
+      "max_pct": 100.0,
+      "default_pct": 50.0,
+      "default_speed": 400
+    }
+  },
+  "wheel_nudge": {
+    "default_speed_pct": 5,
+    "max_speed_pct": 100,
+    "accel_rate_us_per_sec": 110.0,
+    "min_duration_sec": 0.1,
+    "max_duration_sec": 4.0,
+    "extended_max_duration_sec": 15.0,
+    "command_interval_sec": 0.05,
+    "brake_hold_sec": 0.0
+  },
+  "breathing": {
+    "enabled_by_default": false,
+    "tick_interval_sec": 0.05,
+    "pause_min_sec": 1.0,
+    "pause_max_sec": 2.0,
+    "post_action_settle_sec": 1.2,
+    "groups": [
+      "base_yaw",
+      "wrist_roll_jaw",
+      "coupled_spine"
+    ],
+    "base_yaw": {
+      "servo_id": 1,
+      "pedestal_servo_id": 7,
+      "pedestal_probability": 0.60,
+      "min_offset_pct": 4.5,
+      "max_offset_pct": 8.5,
+      "pedestal_min_offset_pct": 3.5,
+      "pedestal_max_offset_pct": 8.0,
+      "move_duration_sec": 0.75,
+      "pedestal_move_duration_sec": 0.95,
+      "acc": 20,
+      "return_to_center_prob": 0.35
+    },
+    "wrist_roll_jaw": {
+      "roll_servo_id": 5,
+      "jaw_servo_id": 6,
+      "min_roll_offset_pct": 4.0,
+      "max_roll_offset_pct": 11.0,
+      "roll_duration_sec": 0.6,
+      "jaw_open_min_pct": 18.0,
+      "jaw_open_max_pct": 42.0,
+      "jaw_closed_pct": 2.0,
+      "jaw_chomp_hold_sec": 0.35,
+      "action_weights": {
+        "roll_new": 0.30,
+        "roll_opposite": 0.20,
+        "roll_center": 0.20,
+        "jaw_open_hold": 0.15,
+        "jaw_open_close": 0.15
+      }
+    },
+    "coupled_spine": {
+      "lift_servo_id": 2,
+      "elbow_servo_id": 3,
+      "pitch_servo_id": 4,
+      "min_lift_delta_pct": 2.0,
+      "max_lift_delta_pct": 4.5,
+      "move_duration_sec": 0.85,
+      "return_to_center_prob": 0.40
+    }
+  },
+  "tracking": {
+    "default_mode": "off",
+    "valid_modes": [
+      "off",
+      "arm_aim",
+      "pedestal_aim",
+      "wheel_follow"
+    ],
+    "deadband_norm": 0.08,
+    "stale_timeout_sec": 1.0,
+    "yaw_gain_pct": 12.0,
+    "pitch_gain_pct": 10.0,
+    "pedestal_gain_pct": 10.0,
+    "max_step_pct": 4.0,
+    "min_update_interval_sec": 0.25,
+    "move_duration_sec": 0.35
+  },
+  "gestures": {
+    "balloon_strike": {
+      "label": "BALLOON STRIKE",
+      "immediate": true,
+      "repeat_to_fill": false,
+      "return_duration_sec": 0.55,
+      "steps": [
+        { "preset": "balloon_strike", "servos": [3], "speed": 3400, "acc": 0, "duration": 0.25 },
+        { "preset": "balloon_strike", "servos": [1, 2, 4, 5, 6], "acc": 0, "duration": 0.30 }
+      ]
+    },
+    "laugh": {
+      "label": "BOWSER LAUGH",
+      "return_duration_sec": 0.4,
+      "steps": [
+        { "spine_delta": 9.0, "deltas": { "4": -6.0, "6": 65.0 }, "duration": 0.35 },
+        { "spine_delta": -4.0, "deltas": { "4": 2.0, "6": 10.0 }, "duration": 0.35 },
+        { "spine_delta": 7.0, "deltas": { "4": -5.0, "6": 55.0 }, "duration": 0.35 }
+      ]
+    },
+    "smug": {
+      "label": "SMUG NOD",
+      "return_duration_sec": 0.45,
+      "steps": [
+        { "spine_delta": 5.0, "deltas": { "1": -6.0, "4": -4.0, "5": 10.0, "6": 24.0 }, "duration": 0.45 }
+      ]
+    },
+    "growl": {
+      "label": "DEEP GROWL",
+      "return_duration_sec": 0.5,
+      "steps": [
+        { "spine_delta": 10.0, "deltas": { "4": -10.0, "6": 40.0 }, "duration": 0.5 }
+      ]
+    },
+    "annoyed": {
+      "label": "ANNOYED SHAKE",
+      "return_duration_sec": 0.35,
+      "steps": [
+        { "deltas": { "1": -12.0, "5": -8.0, "6": 15.0 }, "duration": 0.35 },
+        { "deltas": { "1": 12.0, "5": 8.0, "6": 15.0 }, "duration": 0.35 }
+      ]
+    },
+    "roar": {
+      "label": "GIANT ROAR",
+      "return_duration_sec": 0.55,
+      "steps": [
+        { "spine_delta": 16.0, "deltas": { "4": -8.0, "6": 88.0 }, "duration": 0.5 },
+        { "spine_delta": 18.0, "deltas": { "1": -10.0, "5": 8.0, "6": 90.0 }, "duration": 0.5 },
+        { "spine_delta": 18.0, "deltas": { "1": 10.0, "5": -8.0, "6": 90.0 }, "duration": 0.5 }
+      ]
+    },
+    "angry": {
+      "label": "ANGRY STANCE",
+      "return_duration_sec": 0.45,
+      "steps": [
+        { "spine_delta": 14.0, "deltas": { "1": -14.0, "5": 10.0, "6": 85.0 }, "duration": 0.45 },
+        { "spine_delta": 14.0, "deltas": { "1": 14.0, "5": -10.0, "6": 85.0 }, "duration": 0.45 }
+      ]
+    },
+    "chomp": {
+      "label": "PIRANHA CHOMP",
+      "return_duration_sec": 0.35,
+      "steps": [
+        { "spine_delta": 10.0, "deltas": { "4": -6.0, "6": 85.0 }, "duration": 0.3 },
+        { "spine_delta": 10.0, "deltas": { "4": -6.0, "6": 2.0 }, "duration": 0.25 },
+        { "spine_delta": 10.0, "deltas": { "4": -6.0, "6": 80.0 }, "duration": 0.25 }
+      ]
+    },
+    "attack": {
+      "label": "STRIKE LUNGE",
+      "return_duration_sec": 0.45,
+      "steps": [
+        { "spine_delta": 14.0, "deltas": { "4": -4.0, "6": 88.0 }, "duration": 0.35 },
+        { "spine_delta": 14.0, "deltas": { "4": -4.0, "6": 2.0 }, "duration": 0.25 }
+      ]
+    },
+    "happy": {
+      "label": "VICTORY BOUNCE",
+      "return_duration_sec": 0.4,
+      "steps": [
+        { "spine_delta": 8.0, "deltas": { "1": -5.0, "5": 12.0, "6": 45.0 }, "duration": 0.4 },
+        { "spine_delta": 8.0, "deltas": { "1": 5.0, "5": -12.0, "6": 45.0 }, "duration": 0.4 }
+      ]
+    },
+    "agree": {
+      "label": "AGREE NOD",
+      "return_duration_sec": 0.35,
+      "steps": [
+        { "spine_delta": 5.0, "deltas": { "4": -8.0, "6": 20.0 }, "duration": 0.35 }
+      ]
+    },
+    "curious": {
+      "label": "CURIOUS TILT",
+      "return_duration_sec": 0.45,
+      "steps": [
+        { "spine_delta": 4.0, "deltas": { "1": -6.0, "4": 4.0, "5": 18.0, "6": 22.0 }, "duration": 0.45 }
+      ]
+    },
+    "question": {
+      "label": "QUESTION TILT",
+      "return_duration_sec": 0.45,
+      "steps": [
+        { "spine_delta": 4.0, "deltas": { "1": 6.0, "4": 4.0, "5": -18.0, "6": 25.0 }, "duration": 0.45 }
+      ]
+    },
+    "scheming": {
+      "label": "SCHEMING SWAY",
+      "return_duration_sec": 0.45,
+      "steps": [
+        { "spine_delta": 6.0, "deltas": { "1": -8.0, "4": -6.0, "5": 12.0, "6": 35.0 }, "duration": 0.45 },
+        { "spine_delta": 6.0, "deltas": { "1": 8.0, "4": -6.0, "5": -12.0, "6": 35.0 }, "duration": 0.45 }
+      ]
+    },
+    "sad": {
+      "label": "SAD DROOP",
+      "return_duration_sec": 0.55,
+      "steps": [
+        { "spine_delta": -10.0, "deltas": { "4": 10.0, "6": 0.0 }, "duration": 0.6 }
+      ]
+    },
+    "defeat": {
+      "label": "DEFEAT SLUMP",
+      "return_duration_sec": 0.65,
+      "steps": [
+        { "spine_delta": -14.0, "deltas": { "4": 12.0, "6": 0.0 }, "duration": 0.7 }
+      ]
+    },
+    "neutral": {
+      "label": "ALERT NOD",
+      "return_duration_sec": 0.35,
+      "steps": [
+        { "spine_delta": 4.0, "deltas": { "4": -4.0, "6": 18.0 }, "duration": 0.35 }
+      ]
+    },
+    "bow": {
+      "label": "ROMANTIC BOW",
+      "return_duration_sec": 0.6,
+      "steps": [
+        { "spine_delta": -10.0, "deltas": { "4": 14.0, "6": 15.0 }, "duration": 0.8 }
+      ]
+    },
+    "lunge": {
+      "label": "PIRANHA LUNGE",
+      "return_duration_sec": 0.45,
+      "steps": [
+        { "spine_delta": 15.0, "deltas": { "4": -4.0, "6": 88.0 }, "duration": 0.45 }
+      ]
+    },
+    "twist_left": {
+      "label": "HEAD TWIST LEFT",
+      "return_duration_sec": 0.45,
+      "steps": [
+        { "deltas": { "5": -12.0, "6": 22.0 }, "duration": 0.45 }
+      ]
+    },
+    "twist_right": {
+      "label": "HEAD TWIST RIGHT",
+      "return_duration_sec": 0.45,
+      "steps": [
+        { "deltas": { "5": 12.0, "6": 22.0 }, "duration": 0.45 }
+      ]
+    },
+    "head_wiggle": {
+      "label": "HEAD TWIST WIGGLE",
+      "return_duration_sec": 0.45,
+      "steps": [
+        { "deltas": { "5": -14.0, "6": 25.0 }, "duration": 0.45 },
+        { "deltas": { "5": 14.0, "6": 25.0 }, "duration": 0.45 }
+      ]
+    },
+    "jaw_only": {
+      "label": "JAW ONLY TALK",
+      "return_duration_sec": 0.25,
+      "steps": [
+        { "deltas": { "6": 78.0 }, "duration": 0.22 },
+        { "deltas": { "6": 12.0 }, "duration": 0.22 }
+      ]
+    }
+  }
+}

@@ -241,6 +241,14 @@
       "file": "bowser_01.wav",
       "description": "Bowser classic laugh clip 01 (1.27s)"
     },
+    "thps_bail": {
+      "file": "thps_bail.wav",
+      "description": "Tony Hawk Pro Skater 1 bail sound (0.95s)"
+    },
+    "thps_bail_bowser": {
+      "file": "thps_bail_bowser.wav",
+      "description": "Tony Hawk bail followed by Bowser MP9 laugh (3.34s)"
+    },
     "bowser_02": {
       "file": "bowser_02.wav",
       "description": "Bowser classic laugh clip 02 (0.88s)"

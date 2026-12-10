@@ -13,7 +13,18 @@
     "max_loop_freq_hz": 60,
     "poll_leader_interval_sec": 1.0,
     "gripper_bounds": [0.0, 100.0],
-    "arm_bounds": [0.0, 100.0]
+    "arm_bounds": [0.0, 100.0],
+    "servo_speed": 3400,
+    "servo_acc": 0
+  },
+  "daemon": {
+    "api_base": "http://127.0.0.1:8085/api",
+    "http_timeout_sec": 0.5
+  },
+  "interlock": {
+    "lock_priority": 10,
+    "lock_http_timeout_sec": 0.8,
+    "lock_refresh_interval_sec": 1.0
   },
   "chimes": {
     "app_start": "app_start"

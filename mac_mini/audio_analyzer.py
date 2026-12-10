@@ -552,19 +552,27 @@ def diarize_male_female_singers(
             "reachy_singer": 2,
         }
 
+    def _is_multi_vocalist(name: str) -> bool:
+        low = name.strip().lower()
+        if not low:
+            return False
+        if "&" in low or "," in low:
+            return True
+        return bool(re.search(r"\b(?:and|all|both)\b", low))
+
     y_16k, sr_16k = librosa.load(str(vocals_wav_path), sr=16000, mono=True)
     vocalist_f0_samples: Dict[str, List[float]] = {}
     for b in blocks:
         f0_hz = estimate_block_pitch_f0(y_16k, float(b["start_sec"]), float(b["end_sec"]), sr=sr_16k)
         b["pitch_f0_hz"] = f0_hz
         voc = str(b.get("vocalist") or "").strip()
-        is_multi = any(tok in voc.lower() for tok in ("&", " and ", ",", "all", "both"))
+        is_multi = _is_multi_vocalist(voc)
         if voc and not is_multi and f0_hz > 0.0 and not b.get("is_adlib", False):
             vocalist_f0_samples.setdefault(voc, []).append(f0_hz)
 
     for b in blocks:
         voc = str(b.get("vocalist") or "").strip()
-        is_multi = any(tok in voc.lower() for tok in ("&", " and ", ",", "all", "both"))
+        is_multi = _is_multi_vocalist(voc)
         f0_hz = float(b.get("pitch_f0_hz", 0.0))
         if voc and not is_multi and voc not in vocalist_f0_samples and f0_hz > 0.0:
             vocalist_f0_samples.setdefault(voc, []).append(f0_hz)
@@ -583,7 +591,7 @@ def diarize_male_female_singers(
     for b in blocks:
         voc = str(b.get("vocalist") or "").strip()
         f0_hz = float(b.get("pitch_f0_hz", 0.0))
-        is_multi = any(tok in voc.lower() for tok in ("&", " and ", ",", "all", "both"))
+        is_multi = _is_multi_vocalist(voc)
 
         if is_multi:
             b["vocal_gender"] = "both"
@@ -672,26 +680,42 @@ def refine_reachy_spans_with_frame_f0(
 
     barrier = np.zeros(n, dtype=bool)
     covered = np.zeros(n, dtype=bool)
+    reachy_f0s: List[float] = []
+    other_f0s: List[float] = []
     for b in lyrics_blocks:
         st_f = max(0, int(float(b["start_sec"]) / hop_sec))
         en_f = min(n, int(float(b["end_sec"]) / hop_sec) + 1)
         covered[st_f:en_f] = True
-        if b.get("singer") != reachy_singer:
+        bf0 = float(b.get("pitch_f0_hz", 0.0))
+        if b.get("singer") == reachy_singer:
+            if bf0 > 0.0:
+                reachy_f0s.append(bf0)
+        else:
             barrier[st_f:en_f] = True
+            if bf0 > 0.0:
+                other_f0s.append(bf0)
+
+    reachy_is_high = (not reachy_f0s) or (float(np.median(reachy_f0s)) >= female_f0_threshold_hz)
+    target_frames = female if reachy_is_high else male
+    opp_frames = male if reachy_is_high else female
+    other_shares_band = any(
+        (v >= female_f0_threshold_hz) if reachy_is_high else (v < female_f0_threshold_hz)
+        for v in other_f0s
+    )
 
     win = max(1, int(round(float(frame_cfg["window_sec"]) / hop_sec)))
-    min_fem = float(frame_cfg["min_female_ratio"]) * win
-    max_male = float(frame_cfg["max_male_ratio"]) * win
+    min_target = float(frame_cfg["min_female_ratio"]) * win
+    max_opp = float(frame_cfg["max_male_ratio"]) * win
     max_gap_windows = int(round(float(frame_cfg["max_silent_gap_sec"]) / float(frame_cfg["window_sec"])))
     max_ext_frames = int(round(float(frame_cfg["max_extend_sec"]) / hop_sec))
 
     def _window_kind(a: int, b: int) -> str:
         if a < 0 or b > n or a >= b or np.any(barrier[a:b]):
             return "stop"
-        if male[a:b].sum() > max_male:
+        if opp_frames[a:b].sum() > max_opp:
             return "stop"
-        if female[a:b].sum() >= min_fem:
-            return "female"
+        if target_frames[a:b].sum() >= min_target:
+            return "target"
         return "silent"
 
     def _extend(edge_f: int, direction: int) -> int:
@@ -704,7 +728,7 @@ def refine_reachy_spans_with_frame_f0(
             if kind == "stop":
                 break
             cur = b if direction > 0 else a
-            if kind == "female":
+            if kind == "target":
                 best = cur
                 gaps = 0
             else:
@@ -718,10 +742,10 @@ def refine_reachy_spans_with_frame_f0(
         fine_gaps = 0
         while abs(fine_cur - edge_f) < max_ext_frames:
             nxt = fine_cur + direction
-            if nxt < 0 or nxt >= n or barrier[nxt] or male[nxt]:
+            if nxt < 0 or nxt >= n or barrier[nxt] or opp_frames[nxt]:
                 break
             fine_cur = nxt
-            if female[nxt]:
+            if target_frames[nxt]:
                 best = fine_cur
                 fine_gaps = 0
             else:
@@ -740,19 +764,21 @@ def refine_reachy_spans_with_frame_f0(
         extended_sec += (st_f - new_st + new_en - en_f) * hop_sec
         refined.append([min(st_sec, new_st * hop_sec), max(en_sec, new_en * hop_sec)])
 
-    # Standalone female phrases outside every lyric block (e.g. un-transcribed "ooh" runs)
+    # Standalone target phrases outside every lyric block (only when the other robot
+    # does not also have singers in the same pitch band).
     min_standalone_windows = int(round(float(frame_cfg["min_standalone_sec"]) / float(frame_cfg["window_sec"])))
     standalone: List[List[float]] = []
-    f = 0
-    while f + win <= n:
-        if covered[f:f + win].any() or _window_kind(f, f + win) != "female":
-            f += win
-            continue
-        run_st = f
-        while f + win <= n and not covered[f:f + win].any() and _window_kind(f, f + win) == "female":
-            f += win
-        if (f - run_st) // win >= min_standalone_windows:
-            standalone.append([run_st * hop_sec, f * hop_sec])
+    if not other_shares_band:
+        f = 0
+        while f + win <= n:
+            if covered[f:f + win].any() or _window_kind(f, f + win) != "target":
+                f += win
+                continue
+            run_st = f
+            while f + win <= n and not covered[f:f + win].any() and _window_kind(f, f + win) == "target":
+                f += win
+            if (f - run_st) // win >= min_standalone_windows:
+                standalone.append([run_st * hop_sec, f * hop_sec])
 
     merged: List[List[float]] = []
     for s in sorted(refined + standalone, key=lambda x: x[0]):
@@ -765,6 +791,7 @@ def refine_reachy_spans_with_frame_f0(
         "extended_sec": round(extended_sec, 2),
         "standalone_spans_sec": [[round(a, 2), round(b, 2)] for a, b in standalone],
         "female_frames_total": int(female.sum()),
+        "reachy_pitch_band": "high" if reachy_is_high else "low",
     }
     return merged, report
 

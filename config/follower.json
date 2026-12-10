@@ -114,5 +114,23 @@
   "velocity_limits": {
     "ticks_per_sec_min": 150,
     "ticks_per_sec_max": 3400
+  },
+  "torque_defaults": {
+    "arm_1_to_5": {
+      "max_torque_limit": 1000,
+      "torque_limit": 1000,
+      "p_coeff": 32,
+      "d_coeff": 32,
+      "i_coeff": 0,
+      "protection_current": 500
+    },
+    "gripper": {
+      "max_torque_limit": 800,
+      "torque_limit": 800,
+      "p_coeff": 32,
+      "d_coeff": 32,
+      "i_coeff": 0,
+      "protection_current": 400
+    }
   }
 }

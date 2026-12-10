@@ -159,7 +159,8 @@ class ChoreographyPlayer:
             jaw_track = choreo_tracks["s6_jaw"]
             mouth_env_50hz = self.analysis["mouth_envelope_50hz"]
 
-            choreo_poses = self.choreo["poses"]
+            live_dance_poses = load_dance_presets()
+            choreo_poses = {**self.choreo["poses"], **live_dance_poses}
             choreo_probs = self.choreo["probabilities"]
             if "bounce_modifier" not in choreo_probs:
                 raise KeyError("Fail-Fast Error: 'bounce_modifier' section missing in choreography probabilities")
@@ -646,7 +647,8 @@ class ChoreographyPlayer:
             # Return home neutral before yielding bus guard
             if hasattr(self.backend, "dispatch_dance_frame"):
                 try:
-                    choreo_poses = self.choreo["poses"]
+                    live_dance_poses = load_dance_presets()
+                    choreo_poses = {**self.choreo["poses"], **live_dance_poses}
                     home_rom = {
                         "shoulder_pan": float(choreo_poses["stand"]["shoulder_pan"]),
                         "shoulder_lift": float(choreo_poses["stand"]["shoulder_lift"]),

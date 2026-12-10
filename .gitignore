@@ -5,4 +5,10 @@ __pycache__/
 .DS_Store
 status.txt
 config/gantry_state.json
+config/secrets.json
+config/wifi_networks.json
+config/network_config.json
 *.tmp
+*.wav
+warning_against_reward_hacking*.md
+

@@ -2,10 +2,13 @@ from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 import logging
+import threading
+import time
 import urllib.request
 import json
 
 from pi4b.media.audio_player import get_audio_file, play_audio
+from pi4b.daemon import network_resolver
 
 router = APIRouter()
 
@@ -147,5 +150,112 @@ async def set_config(cmd: SetConfigRequest, request: Request):
         "config": updated_cfg,
         "config_limits": backend.get_config_limits(),
     }
+
+
+_leader_cache_lock = threading.Lock()
+_leader_cache = {
+    "running": False,
+    "pid": "",
+    "last_checked": 0.0,
+    "polling": False,
+}
+
+
+def _refresh_leader_status_bg() -> None:
+    try:
+        mac_ip = network_resolver.get_mac_ip(prefer_port=8087)
+        url = f"http://{mac_ip}:8087/api/status"
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=0.8) as resp:
+            if resp.status == 200:
+                data = json.loads(resp.read().decode("utf-8"))
+                with _leader_cache_lock:
+                    _leader_cache["running"] = bool(data["running"])
+                    _leader_cache["pid"] = str(data["pid"])
+                    _leader_cache["last_checked"] = time.monotonic()
+    except Exception as exc:
+        logging.debug("Leader status poll failed: %s", exc)
+        with _leader_cache_lock:
+            _leader_cache["running"] = False
+            _leader_cache["pid"] = ""
+            _leader_cache["last_checked"] = time.monotonic()
+    finally:
+        with _leader_cache_lock:
+            _leader_cache["polling"] = False
+
+
+def get_cached_leader_status() -> dict:
+    now = time.monotonic()
+    should_spawn = False
+    with _leader_cache_lock:
+        if (now - _leader_cache["last_checked"] > 1.0) and not _leader_cache["polling"]:
+            _leader_cache["polling"] = True
+            should_spawn = True
+        snapshot = {
+            "running": _leader_cache["running"],
+            "pid": _leader_cache["pid"],
+        }
+    if should_spawn:
+        threading.Thread(target=_refresh_leader_status_bg, daemon=True).start()
+    return snapshot
+
+
+class TeleopToggleRequest(BaseModel):
+    action: str = "start"
+
+
+@router.post("/mac_leader_toggle")
+async def mac_leader_toggle(cmd: TeleopToggleRequest):
+    action = cmd.action.strip().lower()
+    if action not in ("start", "stop"):
+        raise HTTPException(status_code=400, detail="action must be 'start' or 'stop'")
+    mac_ip = network_resolver.get_mac_ip(prefer_port=8087)
+    url = f"http://{mac_ip}:8087/api/{action}"
+    try:
+        req = urllib.request.Request(
+            url,
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            with _leader_cache_lock:
+                _leader_cache["running"] = bool(data["running"])
+                _leader_cache["pid"] = str(data["pid"])
+                _leader_cache["last_checked"] = time.monotonic()
+            return data
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Mac leader {action} failed ({url}): {exc}") from exc
+
+
+@router.post("/follower_toggle")
+async def follower_toggle(cmd: TeleopToggleRequest, request: Request):
+    from pi4b.daemon.routers.apps import execute_stop_app
+    action = cmd.action.strip().lower()
+    app_manager = request.app.state.app_manager
+    if action == "stop":
+        execute_stop_app(app_manager, send_sigint=True, move_to_transition=True)
+        return {"status": "stopped", "app": "teleop_app"}
+    elif action == "start":
+        ok = app_manager.launch_app("teleop_app")
+        return {"status": "started" if ok else "failed", "app": "teleop_app"}
+    else:
+        raise HTTPException(status_code=400, detail="action must be 'start' or 'stop'")
+
+
+@router.post("/clack_pose_toggle")
+async def clack_pose_toggle(cmd: TeleopToggleRequest, request: Request):
+    from pi4b.daemon.routers.apps import execute_stop_app
+    action = cmd.action.strip().lower()
+    app_manager = request.app.state.app_manager
+    if action == "stop":
+        execute_stop_app(app_manager, send_sigint=True, move_to_transition=True)
+        return {"status": "stopped", "app": "piranha_pose_app", "running": False}
+    elif action == "start":
+        ok = app_manager.launch_app("piranha_pose_app")
+        return {"status": "started" if ok else "failed", "app": "piranha_pose_app", "running": bool(ok)}
+    else:
+        raise HTTPException(status_code=400, detail="action must be 'start' or 'stop'")
 
 

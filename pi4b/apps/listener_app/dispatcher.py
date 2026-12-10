@@ -304,6 +304,27 @@ class ActionDispatcher:
             self.execute_posture(backend, action, app=app)
             return True
 
+        elif intent_type == "SEQUENCE":
+            sequence = str(intent["sequence"])
+            if sequence == "sequence_attack":
+                app_name = str(self.config["name"])
+                lock_priority = int(self.config["interlock"]["lock_priority"])
+                self._post_daemon_api(
+                    "/apps/lock",
+                    {"app_name": app_name, "priority": lock_priority},
+                    timeout=1.0,
+                )
+                self._post_daemon_api(
+                    "/motor/attack_sequence",
+                    {"app_name": app_name},
+                    timeout=3.0,
+                )
+                if app is not None:
+                    app.action_taken = "Burnout attack triggered (Mario countdown)"
+                logger.info("Dispatched '%s' via /api/motor/attack_sequence", sequence)
+                return True
+            raise KeyError(f"Unsupported voice sequence: '{sequence}'")
+
         elif intent_type == "DOWNLOAD_SONG":
             with self.selection_lock:
                 if app.state == "ANALYZING":

@@ -243,6 +243,15 @@ class RobotBackend:
     ) -> bool:
         return self.feetech.set_multi_servo_targets(targets, duration=duration, acc=acc, speed=speed)
 
+    def set_multi_servo_raw_targets(
+        self,
+        raw_targets: dict[Any, int],
+        duration: Optional[float] = None,
+        acc: Optional[int] = None,
+        speed: Optional[int] = None,
+    ) -> bool:
+        return self.feetech.set_multi_servo_raw_targets(raw_targets, duration=duration, acc=acc, speed=speed)
+
     def set_servo_target(self, sid: int, norm_target: float, speed: Optional[int] = None) -> bool:
         return self.feetech.set_servo_target(sid, norm_target, speed=speed)
 

@@ -7,8 +7,9 @@ from contextlib import asynccontextmanager
 
 from .backend import RobotBackend
 from .app_manager import AppManager
+from .scene_motion import SceneMotionController
 from .stop_app import stop_app
-from .routers import motors, apps, system, media
+from .routers import motors, apps, system, media, arm
 
 import asyncio
 import threading
@@ -49,6 +50,13 @@ async def startup_event():
     app.state.app_manager = AppManager(backend=app.state.backend)
     
     app.state.backend.start()
+    app.state.scene_motion = SceneMotionController(
+        backend=app.state.backend,
+        app_manager=app.state.app_manager,
+        config_dir=config_path,
+    )
+    app.state.app_manager.scene_motion = app.state.scene_motion
+    app.state.scene_motion.start()
 
     def _startup_pose_worker(backend: RobotBackend) -> None:
         deadline = time.monotonic() + 10.0
@@ -87,6 +95,8 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     print("SHUTTING DOWN HARDWARE")
+    if hasattr(app.state, "scene_motion") and app.state.scene_motion is not None:
+        app.state.scene_motion.shutdown()
     if hasattr(app.state, "app_manager"):
         stop_app(app.state.app_manager, send_sigint=True, move_to_transition=False)
     if hasattr(app.state, "backend"):
@@ -97,10 +107,7 @@ app.include_router(motors.router, prefix="/api")
 app.include_router(apps.router, prefix="/api")
 app.include_router(system.router, prefix="/api")
 app.include_router(media.router, prefix="/api")
-
-@app.post("/api/arm/torque")
-async def api_arm_torque(cmd: motors.TorqueCommand, request: Request):
-    return await motors.set_torque(cmd, request)
+app.include_router(arm.router, prefix="/api")
 
 if __name__ == "__main__":
     import argparse

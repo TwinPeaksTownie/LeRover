@@ -942,6 +942,25 @@ class PiranhaPoseApp(BaseApp):
         self._sequence_running = True
 
         try:
+            seq_path = get_sequence_fpath("sequence_attack")
+            if not seq_path.exists():
+                raise FileNotFoundError(f"Missing required attack sequence config: {seq_path}")
+            with open(seq_path, "r", encoding="utf-8") as sf:
+                attack_seq_cfg = json.load(sf)
+
+            pre_audio_cfg = attack_seq_cfg["pre_trigger_audio"]
+            pre_audio_kind = str(pre_audio_cfg["kind"])
+            pre_lockout_sec = float(pre_audio_cfg["lockout_sec"])
+            pre_stop_prev = bool(pre_audio_cfg["stop_previous"])
+            pre_pose_name = str(pre_audio_cfg["pose"])
+            pre_pose_duration = float(pre_audio_cfg["pose_duration"])
+
+            step1_rover = attack_seq_cfg["steps"][0]["rover"]
+            bolt_throttle = float(step1_rover["throttle"])
+            bolt_duration_sec = float(step1_rover["duration_sec"])
+            bolt_speed_pct = int(step1_rover["speed_pct"])
+            bolt_accel_rate = float(step1_rover["accel_rate_us_per_sec"])
+
             demo_presets = self.get_arm_presets(mode="demo")
             required_keyframes = ["lunge", "ready", "roar", "pose_1"]
             for rk in required_keyframes:
@@ -956,19 +975,65 @@ class PiranhaPoseApp(BaseApp):
             roar_norm = demo_presets["roar"]["normalized"]
             home_norm = demo_presets["pose_1"]["normalized"]
 
-            # Step 1: Lunge + Rover Drive burst
+            # Step 0: Mario Kart pre-trigger audio lockout + drop to tuck pose during countdown
             if self._sequence_stop_event.is_set():
                 return False, "Aborted"
-            self.logger.info("[ATTACK SEQ] Step 1: Lunge forward")
+            self.logger.info(
+                "[ATTACK SEQ] Step 0: Pre-trigger audio '%s' (%.2fs lockout) + drop to '%s'",
+                pre_audio_kind,
+                pre_lockout_sec,
+                pre_pose_name,
+            )
+            countdown_start = time.monotonic()
+            dispatch_audio_event(kind=pre_audio_kind, stop_previous=pre_stop_prev)
+            if pre_pose_name and hasattr(backend, "poses") and hasattr(backend, "set_multi_servo_targets"):
+                tuck_pose = backend.poses[pre_pose_name]
+                backend.set_multi_servo_targets(tuck_pose, duration=pre_pose_duration)
+            if pre_lockout_sec > 0.0:
+                remaining = pre_lockout_sec - (time.monotonic() - countdown_start)
+                if remaining > 0.0 and self._sequence_stop_event.wait(remaining):
+                    return False, "Aborted"
+
+            # Step 1: Lunge + 100% Speed Rover Bolt
+            if self._sequence_stop_event.is_set():
+                return False, "Aborted"
+            self.logger.info("[ATTACK SEQ] Step 1: Lunge forward + %d%% speed bolt", bolt_speed_pct)
+
+            def _run_full_speed_bolt() -> None:
+                dt = getattr(backend, "drivetrain", None)
+                if dt is not None and hasattr(backend, "set_drive"):
+                    orig_max_speed = None
+                    orig_accel_rate = None
+                    try:
+                        with dt._lock:
+                            orig_max_speed = dt.max_speed_pct
+                            orig_accel_rate = dt.accel_rate_us_per_sec
+                            dt.max_speed_pct = max(dt.min_speed_pct, min(dt.max_speed_pct_limit, bolt_speed_pct))
+                            dt.accel_rate_us_per_sec = bolt_accel_rate
+                        drive_end = time.monotonic() + max(0.1, bolt_duration_sec)
+                        while time.monotonic() < drive_end and not self._sequence_stop_event.is_set():
+                            backend.set_drive(0.0, bolt_throttle, brake=False, armed=True)
+                            time.sleep(0.05)
+                        backend.set_drive(0.0, 0.0, brake=True, armed=True)
+                        time.sleep(0.15)
+                        backend.set_drive(0.0, 0.0, brake=False, armed=True)
+                    finally:
+                        if orig_max_speed is not None and orig_accel_rate is not None:
+                            with dt._lock:
+                                dt.max_speed_pct = orig_max_speed
+                                dt.accel_rate_us_per_sec = orig_accel_rate
+                else:
+                    self._drive_burst_helper(throttle=bolt_throttle, duration_sec=bolt_duration_sec)
+
+            if should_drive:
+                t_drive = threading.Thread(target=_run_full_speed_bolt, daemon=True)
+                t_drive.start()
+            else:
+                self.logger.info("[ATTACK SEQ] Locomotion interlock engaged: skipping chassis drive burst.")
+
             ok, msg = backend.interpolate_arm_norm(lunge_norm, duration=1.0, steps=30, stop_event=self._sequence_stop_event)
             if not ok:
                 return False, f"Lunge interpolation failed: {msg}"
-            dispatch_audio_event(kind="connect", stop_previous=True)
-            if should_drive:
-                t_drive = threading.Thread(target=self._drive_burst_helper, kwargs={"throttle": 0.85, "duration_sec": 1.0}, daemon=True)
-                t_drive.start()
-            else:
-                self.logger.info("[ATTACK SEQ] Locomotion interlock engaged: skipping chassis drive burst for acoustic tap.")
 
             # Step 2: Pedestal right (100.0%)
             if self._sequence_stop_event.is_set():

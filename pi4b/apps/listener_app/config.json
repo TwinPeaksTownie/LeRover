@@ -103,6 +103,13 @@
     "bang your dead": "play_dead",
     "bang you are dead": "play_dead"
   },
+  "sequence_aliases": {
+    "do a burnout": "sequence_attack",
+    "do burnout": "sequence_attack",
+    "do a burn out": "sequence_attack",
+    "burnout": "sequence_attack",
+    "burn out": "sequence_attack"
+  },
   "song_aliases": {
     "bad tamales and dill": "Badtameez Dil",
     "bad tamales and deal": "Badtameez Dil",
@@ -120,7 +127,13 @@
     "bad to me still": "Badtameez Dil",
     "but the knees deal": "Badtameez Dil",
     "bad knees deal": "Badtameez Dil",
-    "badtameez dil": "Badtameez Dil"
+    "badtameez dil": "Badtameez Dil",
+    "run run rudolph": "Run Rudolph Run",
+    "run run rudolf": "Run Rudolph Run",
+    "run rudolf run": "Run Rudolph Run",
+    "its cold outside": "Baby, It's Cold Outside",
+    "baby its cold outside": "Baby, It's Cold Outside",
+    "winter wonderland": "Winter Wonderland"
   },
   "network": {
     "pi4b_port": 8085,

@@ -1,12 +1,39 @@
-from typing import Any, Dict, Optional
-from fastapi import APIRouter, Request, Query
+import asyncio
+import os
+import re
+from typing import Any, Dict, Optional, Tuple
+from fastapi import APIRouter, HTTPException, Request, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from pi4b.apps.beat_bandit.app import BeatBanditApp
+from pi4b.daemon.scene_motion import SceneMotionController
 from pi4b.daemon.stop_app import stop_app as execute_stop_app
 from pi4b.media.audio_player import get_audio_file
 
 router = APIRouter(prefix="/apps", tags=["apps"])
+
+_SAFE_STEM_RE = re.compile(r"^[0-9A-Za-z_-]+$")
+
+
+def _extract_request_hosts(
+    request: Request,
+    explicit_reachy_host: Optional[str] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Extracts (reachy_host, rover_host) from request metadata for hotspot-safe callbacks."""
+    reachy_host = (explicit_reachy_host or "").strip() or None
+    if not reachy_host and request.client is not None:
+        peer = str(request.client.host or "").strip()
+        if peer and peer not in ("127.0.0.1", "::1", "localhost"):
+            reachy_host = peer
+
+    rover_host: Optional[str] = None
+    host_hdr = str(request.headers.get("host") or "").strip()
+    if host_hdr:
+        host_only = host_hdr.split(":")[0].strip()
+        if host_only and host_only not in ("127.0.0.1", "localhost", "0.0.0.0"):
+            rover_host = host_only
+    return reachy_host, rover_host
 
 
 def get_beat_bandit_app(request: Request) -> BeatBanditApp:
@@ -35,16 +62,34 @@ async def release_lock(req: LockRequest, request: Request):
 class AppStartRequest(BaseModel):
     name: str
     track_id: Optional[str] = None
+    reachy_host: Optional[str] = None
+    reachy_port: Optional[int] = None
 
 @router.post("/start")
 async def start_app(req: AppStartRequest, request: Request):
-    ok = request.app.state.app_manager.launch_app(req.name)
-    if ok and req.track_id and req.name in ("beat_bandit", "beat_bandit_app"):
-        bb_app = get_beat_bandit_app(request)
-        backend = request.app.state.backend
-        request.app.state.app_manager.request_control("beat_bandit_app", priority=10)
-        bb_app.start_track_by_url_or_id(backend=backend, url_or_id=req.track_id)
-    return {"status": "started" if ok else "failed", "app": req.name}
+    reachy_host, rover_host = _extract_request_hosts(request, req.reachy_host)
+
+    def _run_launch():
+        ok_val = request.app.state.app_manager.launch_app(req.name)
+        track_res = None
+        if ok_val and req.track_id and req.name in ("beat_bandit", "beat_bandit_app"):
+            bb_app = get_beat_bandit_app(request)
+            backend = request.app.state.backend
+            request.app.state.app_manager.request_control("beat_bandit_app", priority=10)
+            track_res = bb_app.start_track_by_url_or_id(
+                backend=backend,
+                url_or_id=req.track_id,
+                reachy_host=reachy_host,
+                reachy_port=req.reachy_port,
+                rover_host=rover_host,
+            )
+        return ok_val, track_res
+
+    ok, track_res = await asyncio.to_thread(_run_launch)
+    out: Dict[str, Any] = {"status": "started" if ok else "failed", "app": req.name}
+    if track_res is not None:
+        out["beat_bandit"] = track_res
+    return out
 
 @router.post("/stop")
 async def stop_app(req: AppStartRequest, request: Request):
@@ -86,6 +131,10 @@ class BeatBanditStartRequest(BaseModel):
     start_sec: float = 0.0
     end_sec: Optional[float] = None
     loop: bool = False
+    reachy_host: Optional[str] = None
+    reachy_port: Optional[int] = None
+    force_duet: bool = False
+    keep_scene_control: bool = False
 
 
 class BeatBanditSaveChoreoRequest(BaseModel):
@@ -178,6 +227,20 @@ async def auto_generate_beat_bandit_choreo(req: BeatBanditAutoGenerateRequest, r
     return {"status": "ok", "track_id": req.track_id, "choreography": choreo}
 
 
+@router.get("/beat_bandit/audio/{stem_name}")
+async def get_beat_bandit_audio(stem_name: str, request: Request):
+    clean = stem_name.strip()
+    if clean.lower().endswith(".wav"):
+        clean = clean[:-4]
+    if not clean or not _SAFE_STEM_RE.match(clean):
+        raise HTTPException(status_code=400, detail="Invalid audio stem name")
+    bb_app = get_beat_bandit_app(request)
+    wav_path = os.path.join(str(bb_app.library_dir), f"{clean}.wav")
+    if not os.path.isfile(wav_path):
+        raise HTTPException(status_code=404, detail=f"Audio stem not found: {clean}.wav")
+    return FileResponse(wav_path, media_type="audio/wav")
+
+
 @router.post("/beat_bandit/start")
 async def start_beat_bandit_track(req: BeatBanditStartRequest, request: Request):
     bb_app = get_beat_bandit_app(request)
@@ -185,22 +248,38 @@ async def start_beat_bandit_track(req: BeatBanditStartRequest, request: Request)
     target = req.url or req.track_id
     if not target:
         return {"status": "error", "message": "Missing url or track_id"}
-    request.app.state.app_manager.request_control("beat_bandit", priority=10)
-    return bb_app.start_track_by_url_or_id(
+    reachy_host, rover_host = _extract_request_hosts(request, req.reachy_host)
+    app_manager = request.app.state.app_manager
+    preserve_scene = bool(req.keep_scene_control and app_manager.active_app == "scene_client_app")
+    if preserve_scene:
+        if hasattr(request.app.state, "scene_motion") and request.app.state.scene_motion is not None:
+            request.app.state.scene_motion.set_breathing(enabled=False, return_to_stance=False)
+            request.app.state.scene_motion._cancel_gesture()
+    else:
+        app_manager.request_control("beat_bandit", priority=10)
+    return await asyncio.to_thread(
+        bb_app.start_track_by_url_or_id,
         backend=backend,
         url_or_id=target,
         start_sec=req.start_sec,
         end_sec=req.end_sec,
         loop=req.loop,
+        reachy_host=reachy_host,
+        reachy_port=req.reachy_port,
+        rover_host=rover_host,
+        force_duet=req.force_duet,
     )
 
 
 @router.post("/beat_bandit/stop")
 async def stop_beat_bandit_track(request: Request):
     bb_app = get_beat_bandit_app(request)
-    bb_app.stop_dance(release_control=True)
-    request.app.state.app_manager.move_to_transition_pose(str(bb_app.config["startup_pose"]))
-    request.app.state.app_manager.release_control("beat_bandit")
+    app_manager = request.app.state.app_manager
+    preserve_scene = (app_manager.active_app == "scene_client_app")
+    bb_app.stop_dance(release_control=not preserve_scene)
+    app_manager.move_to_transition_pose(str(bb_app.config["startup_pose"]))
+    if not preserve_scene:
+        app_manager.release_control("beat_bandit")
     return {"status": "ok"}
 
 
@@ -319,7 +398,177 @@ async def update_scene_client_telemetry(req: SceneClientTelemetryRequest, reques
 
 @router.get("/scene_client/status")
 async def get_scene_client_status(request: Request):
-    return {"status": "ok", "scene_client": get_scene_client_state(request)}
+    motion_status = None
+    if hasattr(request.app.state, "scene_motion") and request.app.state.scene_motion is not None:
+        motion_status = request.app.state.scene_motion.get_status()
+    return {
+        "status": "ok",
+        "scene_client": get_scene_client_state(request),
+        "scene_motion": motion_status,
+    }
+
+
+def _get_scene_motion(request: Request) -> SceneMotionController:
+    if not hasattr(request.app.state, "scene_motion") or request.app.state.scene_motion is None:
+        backend = request.app.state.backend
+        app_manager = request.app.state.app_manager
+        ctrl = SceneMotionController(
+            backend=backend,
+            app_manager=app_manager,
+            config_dir=backend.config_dir,
+        )
+        ctrl.start()
+        request.app.state.scene_motion = ctrl
+    return request.app.state.scene_motion
+
+
+def _require_scene_control(app_name: str, request: Request) -> None:
+    if not request.app.state.app_manager.has_control(app_name):
+        raise HTTPException(status_code=403, detail="App does not have control lock")
+
+
+class SceneStanceRequest(BaseModel):
+    app_name: str = "scene_client_app"
+    stance: str
+    duration: Optional[float] = None
+    include_aux: bool = False
+
+
+class SceneGestureRequest(BaseModel):
+    app_name: str = "scene_client_app"
+    gesture: str
+    duration_sec: Optional[float] = None
+    repeat_to_fill: bool = True
+    return_to_stance: bool = True
+
+
+class SceneAuxRequest(BaseModel):
+    app_name: str = "scene_client_app"
+    pedestal_pct: Optional[float] = None
+    gantry_pct: Optional[float] = None
+    duration: Optional[float] = None
+    gantry_speed: Optional[int] = None
+
+
+class SceneDriveNudgeRequest(BaseModel):
+    app_name: str = "scene_client_app"
+    x: float = 0.0
+    y: float = 0.0
+    duration_sec: float = 1.0
+    speed_pct: Optional[int] = None
+    allow_long_duration: bool = False
+
+
+class SceneBreathingRequest(BaseModel):
+    app_name: str = "scene_client_app"
+    enabled: bool
+    return_to_stance: bool = False
+
+
+class SceneTrackingModeRequest(BaseModel):
+    app_name: str = "scene_client_app"
+    mode: str
+
+
+class SceneTrackingTargetRequest(BaseModel):
+    app_name: str = "scene_client_app"
+    x_norm: float
+    y_norm: float
+    confidence: float = 1.0
+
+
+@router.get("/scene_client/motion/status")
+async def get_scene_motion_status(request: Request):
+    ctrl = _get_scene_motion(request)
+    return {"status": "ok", "scene_motion": ctrl.get_status()}
+
+
+@router.post("/scene_client/stance")
+async def set_scene_stance(req: SceneStanceRequest, request: Request):
+    _require_scene_control(req.app_name, request)
+    ctrl = _get_scene_motion(request)
+    try:
+        return ctrl.set_stance(
+            stance_name=req.stance,
+            duration=req.duration,
+            include_aux=req.include_aux,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/scene_client/gesture")
+async def trigger_scene_gesture(req: SceneGestureRequest, request: Request):
+    _require_scene_control(req.app_name, request)
+    ctrl = _get_scene_motion(request)
+    try:
+        return ctrl.play_gesture(
+            gesture_name=req.gesture,
+            duration_sec=req.duration_sec,
+            repeat_to_fill=req.repeat_to_fill,
+            return_to_stance=req.return_to_stance,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/scene_client/aux")
+async def set_scene_aux(req: SceneAuxRequest, request: Request):
+    _require_scene_control(req.app_name, request)
+    ctrl = _get_scene_motion(request)
+    try:
+        return ctrl.set_aux(
+            pedestal_pct=req.pedestal_pct,
+            gantry_pct=req.gantry_pct,
+            duration=req.duration,
+            gantry_speed=req.gantry_speed,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/scene_client/drive_nudge")
+async def trigger_scene_drive_nudge(req: SceneDriveNudgeRequest, request: Request):
+    _require_scene_control(req.app_name, request)
+    ctrl = _get_scene_motion(request)
+    return ctrl.drive_nudge(
+        x=req.x,
+        y=req.y,
+        duration_sec=req.duration_sec,
+        speed_pct=req.speed_pct,
+        allow_long_duration=req.allow_long_duration,
+    )
+
+
+@router.post("/scene_client/breathing")
+async def set_scene_breathing(req: SceneBreathingRequest, request: Request):
+    _require_scene_control(req.app_name, request)
+    ctrl = _get_scene_motion(request)
+    return ctrl.set_breathing(
+        enabled=req.enabled,
+        return_to_stance=req.return_to_stance,
+    )
+
+
+@router.post("/scene_client/tracking")
+async def set_scene_tracking(req: SceneTrackingModeRequest, request: Request):
+    _require_scene_control(req.app_name, request)
+    ctrl = _get_scene_motion(request)
+    try:
+        return ctrl.set_tracking(req.mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/scene_client/tracking/target")
+async def post_scene_tracking_target(req: SceneTrackingTargetRequest, request: Request):
+    _require_scene_control(req.app_name, request)
+    ctrl = _get_scene_motion(request)
+    return ctrl.update_tracking_target(
+        x_norm=req.x_norm,
+        y_norm=req.y_norm,
+        confidence=req.confidence,
+    )
 
 
 @router.post("/scene_client/test_reaction")

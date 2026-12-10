@@ -3,6 +3,7 @@ import argparse
 import json
 import logging
 import time
+from typing import Optional
 import zmq
 
 from lerobot.teleoperators.so_leader import SO101Leader, SOLeaderTeleopConfig

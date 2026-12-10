@@ -10,6 +10,13 @@
     "B_HOLD_2S": {
       "action": "sigint_and_launch",
       "target_app": "listener_app"
+    },
+    "PLUS_PRESS": {
+      "action": "scene_gesture",
+      "gesture": "balloon_strike",
+      "return_to_stance": true,
+      "return_preset": "balloon_ready",
+      "skip_when_apps": ["joycon_app"]
     }
   }
 }

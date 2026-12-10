@@ -1,0 +1,9 @@
+{
+  "name": "servo_studio_app",
+  "title": "Servo Studio",
+  "description": "Single-servo torque toggles and position sliders",
+  "version": "1.0.0",
+  "icon": "🔧",
+  "startup_pose": "sit",
+  "tags": ["servos", "calibration", "studio"]
+}

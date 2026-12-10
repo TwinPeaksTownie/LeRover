@@ -145,15 +145,21 @@ export function switchAppsMode(mode) {
     }
 }
 
+function getPresetModeLabel(mode) {
+    return mode === 'angry' ? 'CALIBRATION' : String(mode || 'normal').toUpperCase();
+}
+
 export function setPresetsMode(mode) {
-    setCurrentPresetMode(mode);
-    try { localStorage.setItem('preset_mode', mode); } catch(e) { console.debug('[UI Catch]', e); }
-    ['normal', 'demo', 'angry', 'dance'].forEach(m => {
+    const validModes = ['normal', 'demo', 'dance', 'scene', 'angry'];
+    const cleanMode = validModes.includes(mode) ? mode : 'normal';
+    setCurrentPresetMode(cleanMode);
+    try { localStorage.setItem('preset_mode', cleanMode); } catch(e) { console.debug('[UI Catch]', e); }
+    validModes.forEach(m => {
         const tab = document.getElementById('modeTab' + m.charAt(0).toUpperCase() + m.slice(1));
         if (tab) {
-            if (m === mode) {
-                tab.style.background = '#004488';
-                tab.style.border = '2px solid #00e5ff';
+            if (m === cleanMode) {
+                tab.style.background = m === 'scene' ? '#065f46' : '#004488';
+                tab.style.border = m === 'scene' ? '2px solid #00ff66' : '2px solid #00e5ff';
                 tab.style.color = '#ffffff';
             } else {
                 tab.style.background = '#181818';
@@ -165,13 +171,13 @@ export function setPresetsMode(mode) {
 
     const seqBtn = document.getElementById('seqPlayBtn');
     if (seqBtn) {
-        if (mode === 'demo') {
+        if (cleanMode === 'demo') {
             seqBtn.innerHTML = '☠️ 4-CLICK ATTACK DEMO';
             seqBtn.style.background = '#3b0d10';
             seqBtn.style.border = '2.5px solid #ff3344';
             seqBtn.style.color = '#ff4455';
         } else {
-            seqBtn.innerHTML = `▶️ PLAY ${mode.toUpperCase()} SEQ`;
+            seqBtn.innerHTML = `▶️ PLAY ${getPresetModeLabel(cleanMode)} SEQ`;
             seqBtn.style.background = '#0a3a1a';
             seqBtn.style.border = '2.5px solid #00ff66';
             seqBtn.style.color = '#00ff66';
@@ -227,6 +233,34 @@ export function getModeSlots(mode, presets) {
             });
         });
         for (let i = 5; i <= 11; i++) {
+            const key = `pose_${i}`;
+            slots.push({
+                key: key,
+                label: `${i}`,
+                num: i,
+                isSaved: !!presets[key],
+            });
+        }
+    } else if (mode === 'scene') {
+        const sceneDefs = [
+            { key: 'stand', label: '1: STAND', num: 1 },
+            { key: 'sit', label: '2: SIT', num: 2 },
+            { key: 'squat', label: '3: SQUAT', num: 3 },
+            { key: 'tiptoe', label: '4: TIPTOE', num: 4 },
+            { key: 'arch', label: '5: ARCH', num: 5 },
+            { key: 'tuck', label: '6: TUCK', num: 6 },
+            { key: 'balloon_ready', label: '7: BALLOON READY', num: 7 },
+            { key: 'balloon_strike', label: '8: BALLOON STRIKE', num: 8 },
+        ];
+        sceneDefs.forEach(d => {
+            slots.push({
+                key: d.key,
+                label: d.label,
+                num: d.num,
+                isSaved: !!presets[d.key],
+            });
+        });
+        for (let i = 9; i <= 11; i++) {
             const key = `pose_${i}`;
             slots.push({
                 key: key,
@@ -382,15 +416,30 @@ export function toggleClackPose() {
         btn.style.opacity = '0.5';
         if (txt) txt.innerText = action === 'start' ? '⌛ STARTING...' : '⌛ STOPPING...';
     }
-    api.sendClackPoseToggle(action)
-        .then(r => r.json())
+    const req = action === 'start'
+        ? api.sendAppStart('piranha_pose_app')
+        : api.sendAppStop('piranha_pose_app');
+    req
+        .then(r => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.json();
+        })
         .then(d => {
-            if (d.running !== undefined) setIsClackPoseRunning(d.running);
+            if (d.running !== undefined) {
+                setIsClackPoseRunning(d.running);
+            } else if (action === 'start') {
+                setIsClackPoseRunning(d.status === 'started');
+            } else {
+                setIsClackPoseRunning(false);
+            }
             if (btn) btn.style.opacity = '1.0';
+            updatePiranhaPoseButtons();
             renderButtonStates();
         })
         .catch(() => {
             if (btn) btn.style.opacity = '1.0';
+            updatePiranhaPoseButtons();
+            renderButtonStates();
             api.sendPlaySound({ event: 'incorrect', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
         });
 }
@@ -451,7 +500,7 @@ export function triggerOverwritePreset(presetName, label) {
             api.sendPlaySound({ event: 'smw_save_menu', stop_previous: false, delay_sec: 0.0, wav_path: '' }).catch(err => console.debug('[UI Dispatch]', err));
 
             if (appsStatus) {
-                appsStatus.innerText = `✅ OVERWROTE ${label} (${currentPresetMode.toUpperCase()})`;
+                appsStatus.innerText = `✅ OVERWROTE ${label} (${getPresetModeLabel(currentPresetMode)})`;
                 appsStatus.style.color = '#00ff66';
             }
             toggleOverwriteMode();
@@ -483,7 +532,7 @@ export function triggerSequenceAction() {
         api.sendArmAttackSequence().catch(err => console.debug('[UI Dispatch]', err));
     } else {
         if (appsStatus) {
-            appsStatus.innerText = `▶️ EXECUTING ${currentPresetMode.toUpperCase()} SEQUENCE...`;
+            appsStatus.innerText = `▶️ EXECUTING ${getPresetModeLabel(currentPresetMode)} SEQUENCE...`;
             appsStatus.style.color = '#00ff66';
         }
         api.sendArmExecuteSequence('sequence_' + currentPresetMode, currentPresetMode).catch(err => console.debug('[UI Dispatch]', err));
@@ -584,8 +633,10 @@ export function bindPiranhaPoseEvents() {
 
     const modeTabNormal = document.getElementById('modeTabNormal');
     const modeTabDemo = document.getElementById('modeTabDemo');
-    const modeTabAngry = document.getElementById('modeTabAngry');
     const modeTabDance = document.getElementById('modeTabDance');
+    const modeTabScene = document.getElementById('modeTabScene');
+    const modeTabAngry = document.getElementById('modeTabAngry');
+    const presetsReleaseTorqueBtn = document.getElementById('presetsReleaseTorqueBtn');
     const overwriteModeBtn = document.getElementById('overwriteModeBtn');
     const seqPlayBtn = document.getElementById('seqPlayBtn');
     const presetsReturnBtn = document.getElementById('presetsReturnBtn');
@@ -599,13 +650,25 @@ export function bindPiranhaPoseEvents() {
         setPresetsMode('demo');
         fetchPresetsList(true);
     });
+    if (modeTabDance) modeTabDance.addEventListener('click', () => {
+        setPresetsMode('dance');
+        fetchPresetsList(true);
+    });
+    if (modeTabScene) modeTabScene.addEventListener('click', () => {
+        setPresetsMode('scene');
+        fetchPresetsList(true);
+    });
     if (modeTabAngry) modeTabAngry.addEventListener('click', () => {
         setPresetsMode('angry');
         fetchPresetsList(true);
     });
-    if (modeTabDance) modeTabDance.addEventListener('click', () => {
-        setPresetsMode('dance');
-        fetchPresetsList(true);
+    if (presetsReleaseTorqueBtn) presetsReleaseTorqueBtn.addEventListener('click', () => {
+        armLimpMode();
+        const appsStatus = document.getElementById('appsStatus');
+        if (appsStatus) {
+            appsStatus.innerText = '🔓 TORQUE RELEASED — POSE BY HAND';
+            appsStatus.style.color = '#ff4455';
+        }
     });
     if (overwriteModeBtn) overwriteModeBtn.addEventListener('click', () => toggleOverwriteMode());
     if (seqPlayBtn) seqPlayBtn.addEventListener('click', () => triggerSequenceAction());

@@ -130,7 +130,8 @@ const APP_VIEW_MOUNTS = [
     { folder: 'servo_studio', mountId: 'appMountServoStudio' },
     { folder: 'beat_bandit', mountId: 'appMountBeatBandit' },
     { folder: 'listener_app', mountId: 'appMountListener' },
-    { folder: 'scene_client_app', mountId: 'appMountSceneClient' }
+    { folder: 'scene_client_app', mountId: 'appMountSceneClient' },
+    { folder: 'teleop_app', mountId: 'appMountTeleop' }
 ];
 
 export async function loadAppViews() {
@@ -312,24 +313,56 @@ export function moveGantryMaxRight() {
 
 export function toggleMacLeader() {
     const action = isLeaderRunning ? 'stop' : 'start';
-    const btn = document.getElementById('leaderBtn');
-    const txt = document.getElementById('leaderBtnText');
-    if (btn) {
-        btn.style.borderColor = '#ffaa00';
-        btn.style.color = '#ffaa00';
-        if (txt) txt.innerText = action === 'stop' ? 'STOPPING...' : 'STARTING...';
+    const label = action === 'stop' ? 'STOPPING...' : 'STARTING...';
+    const resetLabel = isLeaderRunning ? 'STOP LEADER' : 'START LEADER';
+    const resetSubLabel = isLeaderRunning ? 'STOP LEADER ARM' : 'START LEADER ARM';
+    for (const [btnId, txtId] of [['leaderBtn', 'leaderBtnText'], ['subLeaderBtn', 'subLeaderBtnText']]) {
+        const btn = document.getElementById(btnId);
+        const txt = document.getElementById(txtId);
+        if (btn) {
+            btn.style.borderColor = '#ffaa00';
+            btn.style.color = '#ffaa00';
+            if (txt) txt.innerText = label;
+        }
     }
-    api.sendMacLeaderToggle(action).catch(err => console.debug('[UI Dispatch]', err));
+    const restoreButtons = () => {
+        for (const [btnId, txtId, fallbackTxt] of [
+            ['leaderBtn', 'leaderBtnText', resetLabel],
+            ['subLeaderBtn', 'subLeaderBtnText', resetSubLabel]
+        ]) {
+            const btn = document.getElementById(btnId);
+            const txt = document.getElementById(txtId);
+            if (btn) {
+                btn.style.borderColor = '#ff3344';
+                btn.style.color = '#ff3344';
+                if (txt) txt.innerText = fallbackTxt;
+            }
+        }
+    };
+    api.sendMacLeaderToggle(action)
+        .then(res => res.json())
+        .then(data => {
+            if (action === 'start' && !data.running) {
+                restoreButtons();
+            }
+        })
+        .catch(err => {
+            console.debug('[UI Dispatch]', err);
+            restoreButtons();
+        });
 }
 
 export function toggleFollower() {
     const action = isFollowerRunning ? 'stop' : 'start';
-    const btn = document.getElementById('followerBtn');
-    const txt = document.getElementById('followerBtnText');
-    if (btn) {
-        btn.style.borderColor = '#ffaa00';
-        btn.style.color = '#ffaa00';
-        if (txt) txt.innerText = action === 'stop' ? 'STOPPING...' : 'STARTING...';
+    const label = action === 'stop' ? 'STOPPING...' : 'STARTING...';
+    for (const [btnId, txtId] of [['followerBtn', 'followerBtnText'], ['subFollowerBtn', 'subFollowerBtnText']]) {
+        const btn = document.getElementById(btnId);
+        const txt = document.getElementById(txtId);
+        if (btn) {
+            btn.style.borderColor = '#ffaa00';
+            btn.style.color = '#ffaa00';
+            if (txt) txt.innerText = label;
+        }
     }
     api.sendFollowerToggle(action).catch(err => console.debug('[UI Dispatch]', err));
 }
@@ -640,6 +673,7 @@ export function handleAppCardClick(app) {
         if (currentAppsMode === 'presets') fetchPresetsList(true);
     } else if (name === 'servo_studio_app' || name === 'servo_studio') {
         ui.openAppsSubView('studio');
+        toggleServoStudio();
     } else if (name === 'beat_bandit_app' || name === 'beat_bandit') {
         ui.openAppsSubView('beat_bandit');
         fetchBeatBanditTracks(undefined);
@@ -648,7 +682,7 @@ export function handleAppCardClick(app) {
     } else if (name === 'scene_client_app') {
         ui.openAppsSubView('scene_client');
     } else if (name === 'teleop_app') {
-        toggleFollower();
+        ui.openAppsSubView('teleop');
     } else if (name) {
         if (app && app.is_running) {
             api.sendAppStop(name).catch(err => console.debug('[UI Dispatch]', err));
@@ -783,6 +817,13 @@ function bindShellEventListeners() {
 
     if (leaderBtn) leaderBtn.addEventListener('click', () => toggleMacLeader());
     if (followerBtn) followerBtn.addEventListener('click', () => toggleFollower());
+
+    const teleopBackBtn = document.getElementById('teleopBackBtn');
+    const subLeaderBtn = document.getElementById('subLeaderBtn');
+    const subFollowerBtn = document.getElementById('subFollowerBtn');
+    if (teleopBackBtn) teleopBackBtn.addEventListener('click', () => ui.openAppsSubView('launcher'));
+    if (subLeaderBtn) subLeaderBtn.addEventListener('click', () => toggleMacLeader());
+    if (subFollowerBtn) subFollowerBtn.addEventListener('click', () => toggleFollower());
 
     // 5. Tab 3: Static App Cards
     const launchClacker = document.getElementById('launchClackerBtn');

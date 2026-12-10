@@ -200,15 +200,16 @@ class RoverSceneClientApp:
             self.last_text = entry.text
         await self.push_telemetry()
 
-        # 1. Trigger audio playback via Daemon
-        sound_payload = {
-            "event": sound_event,
-            "wav_path": wav_path,
-            "stop_previous": True,
-            "delay_sec": 0.0,
-            "blocking": False
-        }
-        await self._post_daemon("/play_sound", sound_payload)
+        # 1. Trigger audio playback via Daemon (skip when sound_event is 'none')
+        if sound_event.lower() != "none" or wav_path:
+            sound_payload = {
+                "event": sound_event,
+                "wav_path": wav_path,
+                "stop_previous": True,
+                "delay_sec": 0.0,
+                "blocking": False
+            }
+            await self._post_daemon("/play_sound", sound_payload)
         logger.info(
             "Executing turn %d: mood=%s, sound=%s, gesture=%s, duration=%.2fs",
             entry.turn,
@@ -218,43 +219,113 @@ class RoverSceneClientApp:
             duration_sec
         )
 
-        # 2. Execute custom motion_payload if supplied, otherwise run mood_motions choreography
+        # 2. Execute stateful SceneMotionController command or custom motion_payload
         start_time = time.monotonic()
         if entry.motion_payload is not None and isinstance(entry.motion_payload, dict):
-            if "targets" in entry.motion_payload:
-                move_dur = float(entry.motion_payload["duration"]) if "duration" in entry.motion_payload else 0.6
+            mp = entry.motion_payload
+            mp_tool = str(mp["tool"]) if "tool" in mp and mp["tool"] else ""
+            if mp_tool == "rover_stance" and "stance" in mp:
+                await self._post_daemon(
+                    "/apps/scene_client/stance",
+                    {
+                        "app_name": self.app_name,
+                        "stance": str(mp["stance"]),
+                        "duration": float(mp["duration"]) if "duration" in mp and mp["duration"] else None,
+                    }
+                )
+            elif mp_tool == "rover_gesture" and "gesture" in mp:
+                await self._post_daemon(
+                    "/apps/scene_client/gesture",
+                    {
+                        "app_name": self.app_name,
+                        "gesture": str(mp["gesture"]),
+                        "duration_sec": duration_sec,
+                        "repeat_to_fill": True,
+                        "return_to_stance": True,
+                    }
+                )
+            elif mp_tool == "rover_breathing" and "enabled" in mp:
+                await self._post_daemon(
+                    "/apps/scene_client/breathing",
+                    {
+                        "app_name": self.app_name,
+                        "enabled": bool(mp["enabled"]),
+                    }
+                )
+            elif mp_tool == "rover_aux":
+                await self._post_daemon(
+                    "/apps/scene_client/aux",
+                    {
+                        "app_name": self.app_name,
+                        "pedestal_pct": float(mp["pedestal_pct"]) if "pedestal_pct" in mp and mp["pedestal_pct"] is not None else None,
+                        "gantry_pct": float(mp["gantry_pct"]) if "gantry_pct" in mp and mp["gantry_pct"] is not None else None,
+                        "duration": float(mp["duration"]) if "duration" in mp and mp["duration"] else None,
+                    }
+                )
+            elif mp_tool == "rover_drive_nudge":
+                await self._post_daemon(
+                    "/apps/scene_client/drive_nudge",
+                    {
+                        "app_name": self.app_name,
+                        "x": float(mp["x"]) if "x" in mp else 0.0,
+                        "y": float(mp["y"]) if "y" in mp else 0.0,
+                        "duration_sec": float(mp["duration_sec"]) if "duration_sec" in mp else duration_sec,
+                        "speed_pct": int(mp["speed_pct"]) if "speed_pct" in mp and mp["speed_pct"] is not None else None,
+                    }
+                )
+            elif mp_tool == "rover_tracking" and "mode" in mp:
+                await self._post_daemon(
+                    "/apps/scene_client/tracking",
+                    {
+                        "app_name": self.app_name,
+                        "mode": str(mp["mode"]),
+                    }
+                )
+            elif "targets" in mp:
+                move_dur = float(mp["duration"]) if "duration" in mp else 0.6
                 await self._post_daemon(
                     "/motor/multi_servo",
                     {
                         "app_name": self.app_name,
-                        "targets": entry.motion_payload["targets"],
+                        "targets": mp["targets"],
                         "duration": move_dur
                     }
                 )
-            if "x" in entry.motion_payload and "y" in entry.motion_payload:
+            if "x" in mp and "y" in mp and mp_tool != "rover_drive_nudge":
                 await self._post_daemon(
                     "/motor/drive",
                     {
                         "app_name": self.app_name,
-                        "x": float(entry.motion_payload["x"]),
-                        "y": float(entry.motion_payload["y"])
+                        "x": float(mp["x"]),
+                        "y": float(mp["y"])
                     }
                 )
         else:
-            steps = motion_def["steps"]
-            for step_spec in steps:
-                if self.stop_playback.is_set() or self.shutdown_event.is_set():
-                    break
-                step_dur = float(step_spec["duration"])
-                await self._post_daemon(
-                    "/motor/multi_servo",
-                    {
-                        "app_name": self.app_name,
-                        "targets": step_spec["targets"],
-                        "duration": step_dur
-                    }
-                )
-                await self._interruptible_sleep(step_dur)
+            res = await self._post_daemon(
+                "/apps/scene_client/gesture",
+                {
+                    "app_name": self.app_name,
+                    "gesture": mood_key,
+                    "duration_sec": duration_sec,
+                    "repeat_to_fill": True,
+                    "return_to_stance": True,
+                }
+            )
+            if res is None:
+                steps = motion_def["steps"]
+                for step_spec in steps:
+                    if self.stop_playback.is_set() or self.shutdown_event.is_set():
+                        break
+                    step_dur = float(step_spec["duration"])
+                    await self._post_daemon(
+                        "/motor/multi_servo",
+                        {
+                            "app_name": self.app_name,
+                            "targets": step_spec["targets"],
+                            "duration": step_dur
+                        }
+                    )
+                    await self._interruptible_sleep(step_dur)
 
         # 3. Wait any remaining audio duration window unless interrupted
         elapsed = time.monotonic() - start_time

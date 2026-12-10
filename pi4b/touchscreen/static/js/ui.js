@@ -19,6 +19,7 @@ import {
     isListenerAppRunning,
     isSceneClientAppRunning,
     timelineIsPlaying,
+    currentAppsSubView,
     currentConfig,
     selectedConfigKey,
     setConfigLimits,
@@ -157,6 +158,22 @@ export function renderButtonStates() {
         leaderBtn.style.borderColor = isLeaderRunning ? '#00e5ff' : '#444444';
         leaderBtn.style.color = isLeaderRunning ? '#00e5ff' : '#ffffff';
         if (leaderBtnText) leaderBtnText.innerText = isLeaderRunning ? 'STOP LEADER' : 'START LEADER';
+    }
+
+    // Teleop Submenu buttons
+    const subFollowerBtn = document.getElementById('subFollowerBtn');
+    const subFollowerBtnText = document.getElementById('subFollowerBtnText');
+    if (subFollowerBtn) {
+        subFollowerBtn.style.borderColor = isFollowerRunning ? '#00ff66' : '#444444';
+        subFollowerBtn.style.color = isFollowerRunning ? '#00ff66' : '#ffffff';
+        if (subFollowerBtnText) subFollowerBtnText.innerText = isFollowerRunning ? 'STOP FOLLOWER ARM' : 'START FOLLOWER ARM';
+    }
+    const subLeaderBtn = document.getElementById('subLeaderBtn');
+    const subLeaderBtnText = document.getElementById('subLeaderBtnText');
+    if (subLeaderBtn) {
+        subLeaderBtn.style.borderColor = isLeaderRunning ? '#00e5ff' : '#444444';
+        subLeaderBtn.style.color = isLeaderRunning ? '#00e5ff' : '#ffffff';
+        if (subLeaderBtnText) subLeaderBtnText.innerText = isLeaderRunning ? 'STOP LEADER ARM' : 'START LEADER ARM';
     }
 
     // Delegate per-app button state rendering
@@ -572,6 +589,7 @@ export function openAppsSubView(subview) {
     const vBeatBandit = document.getElementById('appsViewBeatBandit');
     const vListener = document.getElementById('appsViewListener');
     const vSceneClient = document.getElementById('appsViewSceneClient');
+    const vTeleop = document.getElementById('appsViewTeleop');
 
     if (vLauncher) vLauncher.style.display = (subview === 'launcher') ? 'block' : 'none';
     if (vClacker) vClacker.style.display = (subview === 'clacker') ? 'block' : 'none';
@@ -579,6 +597,7 @@ export function openAppsSubView(subview) {
     if (vBeatBandit) vBeatBandit.style.display = (subview === 'beat_bandit') ? 'flex' : 'none';
     if (vListener) vListener.style.display = (subview === 'listener') ? 'flex' : 'none';
     if (vSceneClient) vSceneClient.style.display = (subview === 'scene_client') ? 'flex' : 'none';
+    if (vTeleop) vTeleop.style.display = (subview === 'teleop') ? 'flex' : 'none';
 
     if (subview === 'launcher') {
         updateBreadcrumbs([{ name: 'APPS', action: null }]);
@@ -606,6 +625,11 @@ export function openAppsSubView(subview) {
         updateBreadcrumbs([
             { name: 'APPS', action: () => openAppsSubView('launcher') },
             { name: 'SCENE CLIENT', action: null }
+        ]);
+    } else if (subview === 'teleop') {
+        updateBreadcrumbs([
+            { name: 'APPS', action: () => openAppsSubView('launcher') },
+            { name: 'TELEOP', action: null }
         ]);
     }
 }
@@ -699,11 +723,19 @@ export function updateTelemetryUI(data) {
     }
     const telemLeader = ht.leader;
 
+    const wasStudioRunning = isStudioRunning;
     setIsStudioRunning(currentApp === 'servo_studio_app');
+    if (wasStudioRunning && currentApp !== 'servo_studio_app' && currentAppsSubView === 'studio') {
+        openAppsSubView('launcher');
+    }
     setIsClackPoseRunning(currentApp === 'clack_pose_app' || currentApp === 'piranha_pose_app');
     setIsFollowerRunning(currentApp === 'teleop_app');
     setIsLeaderRunning(!!((data.leader && data.leader.running) || (telemLeader && telemLeader.running)));
+    const wasListenerRunning = isListenerAppRunning;
     setIsListenerAppRunning(currentApp === 'listener_app');
+    if (wasListenerRunning && currentApp !== 'listener_app' && currentAppsSubView === 'listener') {
+        openAppsSubView('launcher');
+    }
     setIsSceneClientAppRunning(currentApp === 'scene_client_app');
 
     let teleopStatusStr = 'DAEMON OFF';

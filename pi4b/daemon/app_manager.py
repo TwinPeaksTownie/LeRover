@@ -30,11 +30,12 @@ class BaseApp:
 
 class AppManager:
     """Traffic cop that manages which app has priority to drive the hardware."""
-    def __init__(self, backend=None):
+    def __init__(self, backend=None, scene_motion=None):
         self._lock = threading.Lock()
         self.active_app: Optional[str] = None
         self.active_proc: Optional[subprocess.Popen] = None
         self.backend = backend
+        self.scene_motion = scene_motion
         self.last_ping: float = 0.0
         self.timeout_sec = 2.0
         self.joycon_heartbeat = 0.0
@@ -119,13 +120,17 @@ class AppManager:
         btn_y = bool(btns["y"] if "y" in btns else (btns["Y"] if "Y" in btns else False))
         btn_a = bool(btns["a"] if "a" in btns else (btns["A"] if "A" in btns else False))
         btn_b = bool(btns["b"] if "b" in btns else (btns["B"] if "B" in btns else False))
+        btn_plus = bool(btns["plus"] if "plus" in btns else (btns["PLUS"] if "PLUS" in btns else False))
 
-        for key, pressed in [("Y", btn_y), ("A", btn_a), ("B", btn_b)]:
+        for key, pressed in [("Y", btn_y), ("A", btn_a), ("B", btn_b), ("PLUS", btn_plus)]:
             prev = self.btn_prev[key] if key in self.btn_prev else False
             if pressed and not prev:
                 # Button pressed down
                 self.press_start[key] = now
                 self.hold_triggered[key] = False
+                if key == "PLUS":
+                    logger.info("➕ Detected PLUS_PRESS on Joy-Con")
+                    self.execute_universal_action("PLUS_PRESS")
             elif pressed and prev:
                 # Button being held
                 duration = now - (self.press_start[key] if key in self.press_start else now)
@@ -266,6 +271,23 @@ class AppManager:
             target = action_def["target_app"]
             logger.warning(f"🚨 [UNIVERSAL INTERRUPT] Caught {gesture_key}. Tearing down active app and launching {target}")
             self.launch_app(target)
+
+        elif action == "scene_gesture":
+            skip_apps = action_def["skip_when_apps"] if "skip_when_apps" in action_def else []
+            if self.active_app in skip_apps:
+                return
+            if self.scene_motion is None:
+                logger.warning("SceneMotionController unavailable for %s", gesture_key)
+                return
+            gesture_name = str(action_def["gesture"])
+            return_to_stance = bool(action_def["return_to_stance"]) if "return_to_stance" in action_def else True
+            return_preset = str(action_def["return_preset"]) if "return_preset" in action_def else None
+            if return_preset:
+                with self.scene_motion._lock:
+                    self.scene_motion.current_stance = return_preset
+                    self.scene_motion.stance_targets.update(self.scene_motion._build_stance_targets(return_preset))
+            logger.info("🐍 [UNIVERSAL GESTURE] Caught %s -> firing %s", gesture_key, gesture_name)
+            self.scene_motion.play_gesture(gesture_name, return_to_stance=return_to_stance)
 
     def request_control(self, app_name: str, priority: int = 0) -> bool:
         now = time.monotonic()

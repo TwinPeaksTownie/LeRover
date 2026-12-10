@@ -1516,7 +1516,7 @@ def compile_choreography_tracks(
         "duration": duration,
         "bpm": tempo,
         "settings": DEFAULT_CHOREO_SETTINGS,
-        "poses": ROM_POSES,
+        "poses": load_dance_presets(),
         "probabilities": probs,
         "sections": sec_blocks,
         "blocks": compiled_master_blocks,

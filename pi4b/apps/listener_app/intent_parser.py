@@ -22,6 +22,7 @@ with open(CONFIG_PATH, "r", encoding="utf-8") as f:
 
 APP_ALIAS_MAP: Dict[str, str] = _CONFIG["app_aliases"]
 POSTURE_COMMANDS: Dict[str, str] = _CONFIG["posture_aliases"]
+SEQUENCE_ALIAS_MAP: Dict[str, str] = _CONFIG["sequence_aliases"]
 SONG_ALIAS_MAP: Dict[str, str] = _CONFIG["song_aliases"]
 
 
@@ -110,6 +111,13 @@ def parse_intent(text: str) -> Dict[str, Any]:
             if action != "play_dead" and (raw_clean.startswith("play ") or raw_clean.startswith("sing ") or raw_clean.startswith("download ")):
                 continue
             return {"intent": "POSTURE", "action": action, "raw": raw_clean}
+
+    # 3.5. Sequence / Burnout Commands (e.g. "do a burnout", "burnout")
+    if raw_clean in SEQUENCE_ALIAS_MAP:
+        return {"intent": "SEQUENCE", "sequence": SEQUENCE_ALIAS_MAP[raw_clean], "raw": raw_clean}
+    for alias in sorted(SEQUENCE_ALIAS_MAP.keys(), key=len, reverse=True):
+        if re.search(rf"\b{re.escape(alias)}\b", raw_clean):
+            return {"intent": "SEQUENCE", "sequence": SEQUENCE_ALIAS_MAP[alias], "raw": raw_clean}
 
     # 4. Download Song Intent (e.g. "download <title> by <artist>" or "get <title> by <artist>")
     dl_match = re.match(r"^(?:download|fetch|get|learn)\s+(.+?)\s+(?:by|from)\s+(.+)$", raw_clean)
